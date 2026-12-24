@@ -942,7 +942,7 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		var code int
 		lease, code, err = d.pool.AcquireLive(r.Context(), load, quota)
 		if err != nil {
-			if code == 503 && (!started || (status == 429 || status >= 500)) && candidateIndex+1 < len(candidates) && r.Context().Err() == nil && p.current() && (!d.blocked.Load() || requestFreeModel(p, r, secret, requested, chat)) {
+			if (code == 503 || code == 429) && (!started || (status == 429 || status >= 500)) && candidateIndex+1 < len(candidates) && r.Context().Err() == nil && p.current() && (!d.blocked.Load() || requestFreeModel(p, r, secret, requested, chat)) {
 				candidateIndex++
 				continue
 			}

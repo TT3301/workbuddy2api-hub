@@ -57,9 +57,11 @@ func (d *deepEngine) buildCatalog(r *http.Request) ([]map[string]any, string, an
 	if !ok {
 		return nil, "", nil, 401, "invalid API key"
 	}
-	models = filterCatalogSelection(models, p.AgentModels, aliases)
+	if realm != "codearts" && realm != "raccoon" && !(local && secret == "") {
+		models = filterCatalogSelection(models, p.AgentModels, aliases)
+	}
 	meta, source := readCatalogMetadata(p.AccountsDir, realm)
-	data := catalogModelEntries(models, aliases, meta)
+	data := catalogModelEntries(models, aliases, meta, realm)
 	if realm == "" {
 		// Resolve metadata only through the same account and key filters as discovery.
 		// Duplicate IDs prefer the active default, then the stable realm order.
@@ -75,7 +77,7 @@ func (d *deepEngine) buildCatalog(r *http.Request) ([]map[string]any, string, an
 				continue
 			}
 			fields, _ := readCatalogMetadata(p.AccountsDir, exit)
-			for _, entry := range catalogModelEntries(ids, aliases, fields) {
+			for _, entry := range catalogModelEntries(ids, aliases, fields, exit) {
 				id := entry["id"].(string)
 				if byID[id] == nil {
 					entry["realm"] = exit
@@ -161,7 +163,7 @@ func filterCatalogSelection(models []string, selection []string, aliases map[str
 	}
 	base := make(map[string]bool, len(models))
 	for _, id := range models {
-		if _, alias := aliases[id]; alias {
+		if target, alias := aliases[id]; alias && !strings.EqualFold(target, id) {
 			continue
 		}
 		if chosen[id] {
