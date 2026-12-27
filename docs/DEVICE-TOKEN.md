@@ -1,8 +1,8 @@
 # `X-Device-Token` 配置教程（国内版 CN）
 
-本文提供从零配置 `X-Device-Token`（`device_token_file`）的完整步骤，用于解决国内版（CN）账号「重登后连续请求 20 次正常、第 21 次返回 `401` / `refresh` 返回 `12153 invalid_grant: refresh token revoked`」的问题。
+本文提供 `v2.9.1` 起 `X-Device-Token` 的完整配置指南，用于解决国内版（CN）账号「重登后连续请求 20 次正常、第 21 次返回 `401` / `refresh` 返回 `12153 invalid_grant: refresh token revoked`」的问题。
 
-> **说明**：本仓库与 Docker 镜像**不内置**官方 `turing-sdk`、`node.exe` 或 Wine 运行时，也不会伪造假的 `X-Device-Token`。未配置真实 token 时，网关会优雅省略该请求头。
+> **说明**：本仓库与 Docker 镜像**不内置、不下载**官方 `turing-sdk`、`node.exe` 或 Wine 运行时，也不会伪造假的 `X-Device-Token`。未配置真实 token 时，网关会优雅省略该请求头。
 
 ---
 
@@ -10,91 +10,81 @@
 
 | 使用场景 | 是否需要配置 |
 | --- | --- |
-| **仅使用国际版（Intl）** | **不需要**（`upstream.device_token_intl` 默认为 `false`，直接升级使用） |
+| **仅使用国际版（Intl）** | **不需要**（`upstream.device_token_intl` 默认为 `false`） |
 | **使用国内版（CN）且遇到 20 次请求后 401 / `12153`** | **需要** |
 | **仅使用 `product=cli` 身份** | **不需要**（CLI 身份无论哪个区域均不发送 `X-Device-Token`） |
 
-### 优先级与生效规则
+### 五层优先级与校验规则（Python + Go 双内核完全一致）
 
-网关（Python 与 Go 双内核一致）按以下顺序读取 `X-Device-Token`：
+网关按以下顺序读取 `X-Device-Token`：
 
-1. `upstream.device_token_file`（文件内容非空且 ≤ 1KB，进程内缓存 TTL 为 **60 秒**）
-2. 账号凭据文件中的 `deviceToken` / `device_token`（OAuth 登录时自动持久化）
-3. `upstream.device_token`（全局静态回退）
+1. **按号 HTTP 推送**：`PUT /settings/device-token/accounts/<uid>`（落盘于受保护的 `.wb-device-tokens.state`，`0600` 权限，不进备份导出，双内核 **5 秒**缓存共读）
+2. **`upstream.device_token_file`**：
+   - **单文件模式**：文件内容非空即用（缓存 **5 秒**）
+   - **按号目录模式**：路径指向目录时，按 `<dir>/<uid>.txt` → `<dir>/<uid>` 读取（**缺号严格不回退全局**，防止串号；OAuth 登录发起 `uid` 为空时读取 `<dir>/default.txt`）
+3. **全局 HTTP 推送**：`PUT /settings/device-token`
+4. **账号凭据 JSON 中的 `deviceToken` / `device_token`**（OAuth 登录时自动持久化）
+5. **全局静态 `upstream.device_token`**（当存在按号推送且没有全局推送时，已知 `uid` **不回退**本项）
 
-区域开关：
+校验与区域边界：
+- **长度与字符**：上限 **4096 字节（4KB）**（官方 SDK 实测完整 `v3:` 令牌约 **1054–1250 字节**；读文件留 64B 换行余量），仅接受**单行可见 ASCII**（`0x21..0x7e`）。
 - **国内版（CN）**：默认开启。
-- **国际版（Intl）**：默认关闭（避免把多个国际版账号关联到同一个设备 token）。如需显式开启，在 `settings.json` 的 `upstream` 中设置 `"device_token_intl": true`。
+- **国际版（Intl）**：默认关闭（`upstream.device_token_intl: false`），避免多号共用同一设备 token 被关联。
 - **CLI 身份（`product=cli`）**：无论哪个区域均不发送。
-
-> **多账号提示**：当前 `v2.9.0` 的 `upstream.device_token_file` 是**全局单文件**，配置后全部非 `cli` 的 CN 账号会共用同一个实时 token（与 `workbuddy2api-panel` 一致）。上游视角相当于这些账号共用一台设备，大批量账号使用前请自行评估风控风险。
 
 ---
 
-## 1. 第一步：准备外部 Feeder 定时生成 token 文件
+## 1. 第一步：准备外部 Feeder（`scripts/device-token/generate.cjs`）
 
-网关本身不执行闭源 `turing-sdk`，也无法靠纯 Python/Go 代码随机生成有效票据。需要外部进程每 **3–4 分钟**调用官方 WorkBuddy 桌面端自带的 `native/turing-sdk`，生成真实 `v3:...` 令牌并**原子写入**一个纯文本文件（单行、去除首尾空白、≤ 1KB；先写临时文件再 `mv` / `rename`，避免读到半截内容）。
+仓库附带了无外部依赖的纯 Node 脚本 `scripts/device-token/generate.cjs`，可调用你本机已安装官方客户端里的 `native/turing-sdk`，支持 **`--out` 原子写文件** 和 **`--push` 直接推送 HTTP API**（可同时使用），且日志只输出长度、绝不打印令牌正文。
 
-### 方案 A：Windows 宿主机（本机已安装官方 WorkBuddy，最简单）
+### 方案 A：Windows 宿主机（无需单独装 Node）
 
-1. 在官方 WorkBuddy 安装目录下找到 `native/turing-sdk/` 目录（约 850KB）。
-2. 使用 Node.js 22（与官方 Electron 内置 Node 版本一致）运行脚本加载该官方模块并生成 `v3:...` token。
-3. 将结果原子写入固定路径，例如 `C:\workbuddy\device-token.txt`。
-4. 用「任务计划程序」或后台循环脚本每 **3–4 分钟**执行一次。
+可直接复用官方 WorkBuddy 桌面端自带 Electron 的 Node 模式：
+
+```powershell
+$env:ELECTRON_RUN_AS_NODE = "1"
+& "C:\path\to\WorkBuddy.exe" scripts\device-token\generate.cjs `
+  --sdk "C:\path\to\resources\app.asar.unpacked\native\turing-sdk" `
+  --out "C:\workbuddy\device-token.txt" `
+  --push "http://127.0.0.1:8788" `
+  --api-key "<面板密码或API Key>" `
+  --ttl 600
+```
+
+按号隔离推送时加上 `--uid <账号UID>`。用「任务计划程序」每 **3–4 分钟**执行一次。
 
 ### 方案 B：Linux 无头服务器（`wine64` + Windows `node.exe` + systemd）
 
-无需额外 Windows 电脑，可直接参考社区实测流程：
-
-1. 安装 Wine（仓库自带版本即可）：
+1. 安装 `wine64`：
    ```bash
    sudo apt-get install -y --no-install-recommends wine64
    ```
-2. 在服务器新建目录（例如 `/opt/turing-linux/`），放入：
-   - 官方 Windows 桌面端安装目录中的 `native/turing-sdk/` 整个目录；
-   - Windows 版 `node.exe`（v22.21.1，与 Electron 内置 Node 版本一致）；
-   - 调用 `native/turing-sdk` 并把 token 原子写入 `/var/lib/workbuddy/device-token.txt` 的脚本。
-3. **关键避坑（管道阻塞）**：通过 `wine64` 运行 `node.exe` 时，`wineserver` 可能继承并长期占用 stdout/stderr 管道句柄，导致 `subprocess.check_output` 或 shell `$(...)` 永久卡死。**请务必把 stdout/stderr 重定向到临时文件后再读取**。
-4. 用 `systemd.service` + `systemd.timer` 定时刷新（例如 `OnUnitActiveSec=180s`）：
-   ```ini
-   # /etc/systemd/system/wb-device-token.timer
-   [Unit]
-   Description=Refresh WorkBuddy X-Device-Token every 3 minutes
+2. 将官方 Windows 版 `native/turing-sdk/` 目录与 Windows 版 `node.exe`（v22）放到 `/opt/turing-linux/`。
+3. **避坑**：直接用 `subprocess.check_output` 或 shell `$(...)` 捕获 `wine64` 输出可能被 `wineserver` 继承管道句柄而卡死，请重定向 stdout/stderr 到临时文件再读取（systemd 写 journal 不受影响）。
+4. 使用 `systemd.timer`（如 `OnUnitActiveSec=180s`）定时执行 `generate.cjs` 原子更新文件或 `--push`。
 
-   [Timer]
-   OnBootSec=15s
-   OnUnitActiveSec=180s
-   Unit=wb-device-token.service
+### Docker / NAS 部署建议
 
-   [Install]
-   WantedBy=timers.target
-   ```
-
-### Docker / NAS 部署挂载示例
-
-在宿主机持续更新 `/host/path/device-token.txt` 后，将其以只读方式挂载进容器（**推荐挂载目录而不是单文件**，这样宿主机 `mv` 原子替换 inode 后容器内能立即看到新内容）：
-
-```yaml
-volumes:
-  - /host/path/turing-token:/app/turing-token:ro
-```
-
-然后网关里填**容器内路径**：`/app/turing-token/device-token.txt`。
+- **免挂载方案（推荐跨机场景）**：直接用 `--push http://<网关地址>:8788 --api-key <key> --ttl 600`，令牌写入账号目录 `.wb-device-tokens.state`，Python/Go 双内核 5 秒内自动生效，无需挂载额外目录。
+- **挂载文件方案**：建议**只读挂载目录**而非单文件（避免宿主机 `mv` 替换单文件后 inode 脱钩）：
+  ```yaml
+  volumes:
+    - /host/turing-token:/app/turing-token:ro
+  ```
+  网关里填容器内路径：`/app/turing-token/device-token.txt`（单文件）或 `/app/turing-token`（按号目录）。
 
 ---
 
-## 2. 第二步：在网关里配置 `device_token_file`（二选一）
+## 2. 第二步：在网关配置路径或使用推送 API
 
-### 方式 1：直接在网页看板配置（推荐，免重启）
+### 方式 1：网页看板配置单文件 / 按号目录（推荐，免重启）
 
-1. 打开看板 **「设置」→「网络」**，找到 **「设备 Token 文件」** 卡片；
-2. 在 **「Token 文件路径」** 填入文件的**绝对路径**（Docker 部署填**容器内**挂载路径，如 `/app/turing-token/device-token.txt`）；
-3. 点 **「保存路径」**，再点 **「重新加载」**；
-4. 页面显示 `来源：文件` 以及脱敏后的 token 长度，即表示加载成功（之后每 **60 秒**自动重读，无需重启网关）。
+1. 打开看板 **「设置 → 网络 → 设备 Token 文件」**；
+2. 填入绝对路径（单文件如 `/app/turing-token/device-token.txt`，按号目录如 `/app/turing-token`）；
+3. 点 **「保存路径」**，再点 **「重新加载」**，查看脱敏状态（来源、模式、长度、按号推送数）。
 
-### 方式 2：直接编辑 `settings.json`
-
-编辑账号目录下的 `settings.json`（源码新装在 `data/accounts/settings.json`，便携版 / Docker 在 `accounts/settings.json`）：
+### 方式 2：编辑 `settings.json`
 
 ```json
 {
@@ -106,31 +96,47 @@ volumes:
 }
 ```
 
-保存后可调用管理端点立即清缓存生效（响应仅返回来源、长度与状态，不回显 token 明文）：
+### 方式 3：HTTP 推送 API（鉴权支持面板会话 `X-Panel-Token` 或 `Authorization: Bearer <api_key>`）
 
-```text
-POST /settings/device-token/reload
+```bash
+# 全局推送（ttl_seconds 可选 0..86400，0 = 不设硬过期；请求体上限 16 KiB）
+curl -fsS -X PUT "http://127.0.0.1:8788/settings/device-token" \
+  -H "Authorization: Bearer <key>" -H "Content-Type: application/json" \
+  -d '{"token":"v3:...","ttl_seconds":600}'
+
+# 按号推送（删号时自动清理该号推送，最多 2048 个账号）
+curl -fsS -X PUT "http://127.0.0.1:8788/settings/device-token/accounts/<uid>" \
+  -H "Authorization: Bearer <key>" -H "Content-Type: application/json" \
+  -d '{"token":"v3:...","ttl_seconds":600}'
+
+# 查询脱敏状态（含 mode/source/ready/stale/token_prefix/length/pushed_accounts，绝不回显全文）
+curl -fsS "http://127.0.0.1:8788/settings/device-token" -H "Authorization: Bearer <key>"
+
+# 立即清缓存重读并淘汰过期推送（仅限面板会话 X-Panel-Token）
+curl -fsS -X POST "http://127.0.0.1:8788/settings/device-token/reload" -H "X-Panel-Token: <panel_token>" -d '{}'
+
+# 清除全局 / 按号 / 全部推送
+curl -fsS -X DELETE "http://127.0.0.1:8788/settings/device-token" -H "Authorization: Bearer <key>"
+curl -fsS -X DELETE "http://127.0.0.1:8788/settings/device-token/accounts/<uid>" -H "Authorization: Bearer <key>"
+curl -fsS -X DELETE "http://127.0.0.1:8788/settings/device-token?all=1" -H "Authorization: Bearer <key>"
 ```
 
-登录接口也支持通过环境变量临时覆盖（仅对允许发送该头的区域生效）：
-- `CODEBUDDY_LOGIN_DEVICE_TOKEN`：直接指定 token 值
-- `CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE`：从文件读取 token 值
+登录接口也支持环境变量覆盖（仅对允许发送该头的区域生效）：
+- `CODEBUDDY_LOGIN_DEVICE_TOKEN`
+- `CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE`
 
 ---
 
 ## 3. 第三步：重登国内版（CN）账号（关键）
 
-已经因缺失 `X-Device-Token` 而创建（或已被 `12153` 吊销）的旧会话，**仅在后期补填 `device_token_file` 不会重置上游风控状态**。确认文件已加载后，请重新执行一次 OAuth 扫码登录：
-
-- 登录发起（`POST /v2/plugin/auth/state`）与轮询取票（`GET /v2/plugin/auth/token`）会自动带上这份 `X-Device-Token`（不会发往 `LOGIN_ACCOUNT_PATH`）；
-- 登录成功后该 token 会自动写入账号凭据文件的 `deviceToken` 字段；
-- 后续续期（`refresh`）、对话（`chat`）与媒体请求均会优先读取最新的 `device_token_file`。
+已因缺失 `X-Device-Token` 创建或已被 `12153` 吊销的旧会话，**仅事后补填文件或推送不会重置上游校验状态**。请确认令牌就绪后重新执行一次 OAuth 扫码登录：
+- `POST /v2/plugin/auth/state` 与 `GET /v2/plugin/auth/token` 会自动携带令牌并写入账号文件的 `deviceToken`（不会发往 `LOGIN_ACCOUNT_PATH`）；
+- 后续续期、对话与媒体请求均按五层优先级热读最新令牌。
 
 ---
 
-## 4. 验收与常见排查
+## 4. 常见排查
 
-- **未显示已加载 / 长度为 0**：检查路径是否为绝对路径、运行网关的用户是否有读权限、文件是否为单行纯文本且 **≤ 1KB**。
-- **Docker 宿主机更新了但容器内不变**：如果是直接 `-v /host/file:/container/file`，宿主机用 `mv` 原子替换会导致 inode 脱钩；改用**挂载目录**或原地覆写即可。
-- **刚更新完想立刻生效**：面板点一次 **「重新加载」**（或调用 `POST /settings/device-token/reload`），不用等 60 秒 TTL 到期。
-- **多号关联提醒**：全局 `device_token_file` 会让所有非 `cli` 的 CN 账号共享同一个 `X-Device-Token`；不要为了多号去随机伪造假字符串（校验不过风险更高）。
+- **显示未加载 / 长度为 0**：检查路径权限、是否为单行可见 ASCII 且 **≤ 4096 字节**（`v2.9.0` 的 1024B 上限已修复）。
+- **Docker 文件更新后容器内不变**：请改用**目录只读挂载**或直接使用 `--push` HTTP 推送 API。
+- **多号隔离提示**：全局单文件 / 全局推送会让全部非 `cli` 的 CN 账号共享同一设备令牌；需要隔离请使用按号目录或按号推送（同一台机器跑同一 SDK 生成的仍是同一底层设备画像）。
