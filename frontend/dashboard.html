@@ -5711,6 +5711,21 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "已识别 {uid}/{session} 占位符：每个账号自动派生独立粘滞会话 IP": "Detected {uid}/{session} placeholder: each account derives its own sticky session IP",
     "「绑定上限」填 0 或留空表示不限；填 1 即单槽独占（配合静态/独享出口可实现一号一 IP）。": "Set \"Max accounts\" to 0 or leave blank for unlimited; set 1 for single-account exclusivity (1-IP-per-account with static/dedicated exits).",
     "代理池粘滞模板：在用户名中写入 {uid}（如 http://user-session-{uid}:pass@host:port），每个账号自动派生独立粘滞会话。": "Proxy pool sticky template: put {uid} in the username (e.g. http://user-session-{uid}:pass@host:port) so each account automatically derives its own sticky session.",
+    "API 动态": "API dynamic",
+    "已识别代理提取 API 链接：自动拉取 IP，按刷新间隔或连接失败自动更换；未被启用账号绑定时不自动消耗额度。": "Detected proxy extraction API URL: fetches IPs automatically and rotates on TTL or connection error; idle slots never consume quota.",
+    "换 IP": "Rotate IP",
+    "换 IP 中...": "Rotating...",
+    "已更换代理 ": "Proxy rotated to ",
+    "换 IP 失败: ": "Rotate failed: ",
+    "协议": "Protocol",
+    "自动(HTTP)": "Auto (HTTP)",
+    "刷新(秒)": "TTL (s)",
+    "0=手动/故障换": "0 = manual/error",
+    "保存后自动提取": "Auto-extract after save",
+    "提取失败: ": "Extract failed: ",
+    "API 动态代理：直接粘贴提取链接（如 91HTTP / JSON / 文本列表），保存后自动提取 IP，支持一键「换 IP」、定时刷新与故障自动轮换；未被启用账号绑定时不会自动消耗提取额度。": "API dynamic proxy: paste an extraction URL directly (e.g. 91HTTP / JSON / text list); auto-extracts on save with one-click Rotate IP, TTL refresh, and error failover. Idle slots never consume quota.",
+    "每个账号可固定绑定一个出口代理槽（支持 http / https / socks5 / socks5h 或代理提取 API 链接）。槽位变化自动跟随；禁用或删除后回退直连。": "Each account can bind to a proxy slot (supports http / https / socks5 / socks5h or a proxy extraction API URL). Bound accounts follow slot updates automatically and fall back to direct when disabled or removed.",
+    "已隐藏敏感参数，点击下方「显示代理密码」后可编辑": "Sensitive params hidden; click \"Show proxy passwords\" below to edit",
     "没有可用的空闲代理槽（所有启用的代理槽均已达到绑定上限）": "No free proxy slots available (all enabled slots have reached their max account limit)",
     "（当前账号重登）": "(current account re-login)"
   };
@@ -7196,6 +7211,21 @@ if(!window.__NEXT_UI__ && defaultConsoleLayout) {
     "已识别 {uid}/{session} 占位符：每个账号自动派生独立粘滞会话 IP": "已識別 {uid}/{session} 預留位置：每個帳號自動衍生獨立黏滯工作階段 IP",
     "「绑定上限」填 0 或留空表示不限；填 1 即单槽独占（配合静态/独享出口可实现一号一 IP）。": "「繫結上限」填 0 或留空表示不限；填 1 即單槽獨占（搭配靜態/獨享出口可實現一號一 IP）。",
     "代理池粘滞模板：在用户名中写入 {uid}（如 http://user-session-{uid}:pass@host:port），每个账号自动派生独立粘滞会话。": "代理池黏滯範本：在使用者名稱中寫入 {uid}（如 http://user-session-{uid}:pass@host:port），每個帳號自動衍生獨立黏滯工作階段。",
+    "API 动态": "API 動態",
+    "已识别代理提取 API 链接：自动拉取 IP，按刷新间隔或连接失败自动更换；未被启用账号绑定时不自动消耗额度。": "已識別代理擷取 API 連結：自動拉取 IP，按重新整理間隔或連線失敗自動更換；未被啟用帳號繫結時不自動消耗額度。",
+    "换 IP": "換 IP",
+    "换 IP 中...": "換 IP 中...",
+    "已更换代理 ": "已更換代理 ",
+    "换 IP 失败: ": "換 IP 失敗: ",
+    "协议": "協定",
+    "自动(HTTP)": "自動(HTTP)",
+    "刷新(秒)": "重新整理(秒)",
+    "0=手动/故障换": "0=手動/故障換",
+    "保存后自动提取": "儲存後自動擷取",
+    "提取失败: ": "擷取失敗: ",
+    "API 动态代理：直接粘贴提取链接（如 91HTTP / JSON / 文本列表），保存后自动提取 IP，支持一键「换 IP」、定时刷新与故障自动轮换；未被启用账号绑定时不会自动消耗提取额度。": "API 動態代理：直接貼上擷取連結（如 91HTTP / JSON / 文字清單），儲存後自動擷取 IP，支援一鍵「換 IP」、定時重新整理與故障自動輪換；未被啟用帳號繫結時不會自動消耗擷取額度。",
+    "每个账号可固定绑定一个出口代理槽（支持 http / https / socks5 / socks5h 或代理提取 API 链接）。槽位变化自动跟随；禁用或删除后回退直连。": "每個帳號可固定繫結一個出口代理槽（支援 http / https / socks5 / socks5h 或代理擷取 API 連結）。槽位變化自動跟隨；停用或刪除後回退直連。",
+    "已隐藏敏感参数，点击下方「显示代理密码」后可编辑": "已隱藏敏感參數，點擊下方「顯示代理密碼」後可編輯",
     "没有可用的空闲代理槽（所有启用的代理槽均已达到绑定上限）": "沒有可用的空閒代理槽（所有啟用的代理槽均已達到繫結上限）",
     "（当前账号重登）": "（目前帳號重登）"
   };
@@ -15245,7 +15275,7 @@ html[data-ui="next"] #pageSettings .next-settings-group.active .next-settings-gr
         <div>
           <h2 class="tw-section-title">账号代理槽 <em id="slotState"></em></h2>
           <div class="tw-help">
-            每个账号可固定绑定一个出口代理槽（支持 http / https / socks5 / socks5h）。槽位变化自动跟随；禁用或删除后回退直连。
+            每个账号可固定绑定一个出口代理槽（支持 http / https / socks5 / socks5h 或代理提取 API 链接）。槽位变化自动跟随；禁用或删除后回退直连。
           </div>
         </div>
         <div class="tw-form-actions">
@@ -36546,17 +36576,152 @@ function autoSlotName(c){
 
 /* 保存时要把探测到的出口字段一起送回，否则一次保存就把它们抹掉了。 */
 function slotPayload(){
-  return PROXY_SLOTS.map(s => ({
-    id: s.id || '', name: s.name || '', url: (s.url || '').trim(),
-    enabled: s.enabled !== false,
-    max_accounts: Math.max(0, Math.min(10000, parseInt(s.max_accounts, 10) || 0)),
-    ip: s.ip || '', country: s.country || '', country_code: s.country_code || '',
-    ip_type: s.ip_type || '', isp: s.isp || '', asn: s.asn || '',
-    probed_at: s.probed_at || 0,
-  }));
+  return PROXY_SLOTS.map(s => {
+    const out = {
+      id: s.id || '', name: s.name || '', url: (s.url || '').trim(),
+      enabled: s.enabled !== false,
+      max_accounts: Math.max(0, Math.min(10000, parseInt(s.max_accounts, 10) || 0)),
+      ip: s.ip || '', country: s.country || '', country_code: s.country_code || '',
+      ip_type: s.ip_type || '', isp: s.isp || '', asn: s.asn || '',
+      probed_at: s.probed_at || 0,
+    };
+    const apiUrl = String(s.api_url || '').trim();
+    if(apiUrl || isProxyApiUrl(out.url)){
+      out.api_url = apiUrl || out.url;
+      if(isProxyApiUrl(out.url)) out.url = '';
+      const rawTtl = s.api_ttl;
+      const parsedTtl = (rawTtl === undefined || rawTtl === null || String(rawTtl).trim() === '')
+        ? 300 : parseInt(rawTtl, 10);
+      out.api_ttl = (isFinite(parsedTtl) && parsedTtl <= 0)
+        ? 0 : Math.max(30, Math.min(86400, isFinite(parsedTtl) ? parsedTtl : 300));
+      out.api_protocol = String(s.api_protocol || '').trim().toLowerCase();
+      out.api_refreshed_at = Number(s.api_refreshed_at || 0) || 0;
+      out.api_expires_at = Number(s.api_expires_at || 0) || 0;
+      out.api_error = String(s.api_error || '').trim();
+    }
+    return out;
+  });
 }
 
 var HIDE_PROXY_CREDS = true;
+var PROXY_API_SECRET_KEYS = {
+  secret: 1, key: 1, apikey: 1, api_key: 1, token: 1, pass: 1, password: 1,
+  pwd: 1, passwd: 1, sign: 1, auth: 1, appsecret: 1, app_secret: 1,
+  access_key: 1, secret_key: 1,
+};
+function isProxyApiUrl(raw){
+  const text = String(raw || '').trim();
+  if(!text) return false;
+  const low = text.toLowerCase();
+  if(!(low.startsWith('http://') || low.startsWith('https://'))) return false;
+  const rest = text.slice(text.indexOf('://') + 3);
+  const parts = rest.split(':');
+  if(parts.length === 4 && /^\d+$/.test(parts[1]) && parts[0].indexOf('/') < 0 && parts[0].indexOf('?') < 0) return false;
+  let u;
+  try{ u = new URL(text); }catch(_){ return false; }
+  if(!u.hostname) return false;
+  return Boolean(u.search) || (u.pathname !== '' && u.pathname !== '/');
+}
+function hasProxyApiSecrets(raw){
+  const text = String(raw || '').trim();
+  if(!text) return false;
+  if(hasProxyUrlCreds(text)) return true;
+  const qIdx = text.indexOf('?');
+  if(qIdx < 0) return false;
+  const query = text.slice(qIdx + 1).split('#')[0];
+  return query.split('&').some(seg => {
+    if(!seg || seg.indexOf('=') < 0) return false;
+    const k = seg.slice(0, seg.indexOf('='));
+    try{
+      return Boolean(PROXY_API_SECRET_KEYS[decodeURIComponent(k.replace(/\+/g, ' ')).trim().toLowerCase()]);
+    }catch(_){
+      return Boolean(PROXY_API_SECRET_KEYS[k.trim().toLowerCase()]);
+    }
+  });
+}
+function maskProxyApiUrl(raw){
+  const text = String(raw || '').trim();
+  if(!text) return '';
+  let out = hasProxyUrlCreds(text) ? maskProxyUrl(text) : text;
+  const hashIdx = out.indexOf('#');
+  const hash = hashIdx >= 0 ? out.slice(hashIdx) : '';
+  const body = hashIdx >= 0 ? out.slice(0, hashIdx) : out;
+  const qIdx = body.indexOf('?');
+  if(qIdx < 0) return out;
+  const head = body.slice(0, qIdx);
+  const query = body.slice(qIdx + 1).split('&').map(seg => {
+    if(!seg || seg.indexOf('=') < 0) return seg;
+    const eq = seg.indexOf('=');
+    const k = seg.slice(0, eq);
+    let keyLow = k.trim().toLowerCase();
+    try{ keyLow = decodeURIComponent(k.replace(/\+/g, ' ')).trim().toLowerCase(); }catch(_){}
+    return PROXY_API_SECRET_KEYS[keyLow] ? (k + '=****') : seg;
+  }).join('&');
+  return head + '?' + query + hash;
+}
+function hasSlotSecrets(s){
+  return hasProxyUrlCreds(s && s.url) || hasProxyApiSecrets(s && s.api_url);
+}
+function onSlotAddressInput(index, val){
+  const s = PROXY_SLOTS[index];
+  if(!s) return;
+  const text = String(val || '');
+  if(isProxyApiUrl(text)){
+    s.api_url = text.trim();
+    s.url = '';
+    s.is_api = true;
+    if(s.api_ttl === undefined || s.api_ttl === null) s.api_ttl = 300;
+    s.api_protocol = s.api_protocol || '';
+    s._unlocked = true;
+    markSlotsDirty();
+    renderProxySlots();
+    return;
+  }
+  s.url = text;
+  markSlotsDirty();
+}
+function onSlotApiUrlInput(index, val){
+  const s = PROXY_SLOTS[index];
+  if(!s) return;
+  const trimmed = String(val || '').trim();
+  s.api_url = trimmed;
+  if(!trimmed){
+    s.is_api = false;
+    s._unlocked = false;
+    markSlotsDirty();
+    renderProxySlots();
+    return;
+  }
+  s.is_api = true;
+  markSlotsDirty();
+}
+function onSlotApiProtocolChange(index, val){
+  const s = PROXY_SLOTS[index];
+  if(!s) return;
+  s.api_protocol = String(val || '').trim().toLowerCase();
+  markSlotsDirty();
+}
+function onSlotApiTtlInput(index, val){
+  const s = PROXY_SLOTS[index];
+  if(!s) return;
+  const raw = String(val || '').trim();
+  if(raw === ''){
+    s.api_ttl = 300;
+  } else {
+    const n = parseInt(raw, 10);
+    s.api_ttl = (!isFinite(n) || n <= 0) ? 0 : Math.max(30, Math.min(86400, n));
+  }
+  markSlotsDirty();
+}
+function formatSlotApiTime(ts){
+  const n = Number(ts || 0);
+  if(!n) return '';
+  try{
+    const d = new Date(n * 1000);
+    const pad = x => String(x).padStart(2, '0');
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }catch(_){ return ''; }
+}
 function hasProxyUrlCreds(raw){
   const text = String(raw || '');
   const idx = text.indexOf('://');
@@ -36625,7 +36790,7 @@ function renderProxySlots(){
       + '<div class="tw-form-actions" style="margin-top:8px"><button class="sec mini" onclick="addProxySlotRow()">+ 新增槽位</button></div>';
     return;
   }
-  const hasAnyCreds = PROXY_SLOTS.some(s => hasProxyUrlCreds(s.url));
+  const hasAnyCreds = PROXY_SLOTS.some(s => hasSlotSecrets(s));
   box.innerHTML = '<div class="table-wrap"><table class="data-cards"><thead><tr>'
     + '<th style="width:150px">名称</th>'
     + '<th>代理地址</th>'
@@ -36633,34 +36798,78 @@ function renderProxySlots(){
     + '<th style="width:88px;text-align:center">绑定上限</th>'
     + '<th style="width:72px;text-align:center">启用</th>'
     + '<th style="width:104px;text-align:center">绑定账号</th>'
-    + '<th style="width:160px;text-align:center">操作</th>'
+    + '<th style="width:190px;text-align:center">操作</th>'
     + '</tr></thead><tbody>'
     + PROXY_SLOTS.map((s, i) => {
-        const masked = HIDE_PROXY_CREDS && hasProxyUrlCreds(s.url);
+        const isApi = s.is_api === true || Boolean(s.api_url);
+        const masked = HIDE_PROXY_CREDS && !isApi && hasProxyUrlCreds(s.url);
         const urlVal = masked ? maskProxyUrl(s.url) : (s.url || '');
-        const isTpl = s.is_template === true || isProxyTemplateUrl(s.url);
+        const apiMasked = HIDE_PROXY_CREDS && isApi && !s._unlocked && hasProxyApiSecrets(s.api_url);
+        const apiUrlVal = apiMasked ? maskProxyApiUrl(s.api_url) : (s.api_url || '');
+        const isTpl = !isApi && (s.is_template === true || isProxyTemplateUrl(s.url));
         const tplBadge = isTpl
           ? '<div style="margin-top:3px"><span class="badge s" style="font-size:11px" title="已识别 {uid}/{session} 占位符：每个账号自动派生独立粘滞会话 IP">粘滞模板</span></div>'
-          : '';
+          : (isApi
+              ? '<div style="margin-top:3px"><span class="badge s" style="font-size:11px" title="已识别代理提取 API 链接：自动拉取 IP，按刷新间隔或连接失败自动更换；未被启用账号绑定时不自动消耗额度。">API 动态</span></div>'
+              : '');
         const maxA = Number(s.max_accounts || 0);
         const bound = Number(s.bound || 0);
         const isFull = maxA > 0 && bound >= maxA;
         const boundHtml = maxA > 0
           ? (bound + ' / ' + maxA + (isFull ? ' <span class="badge" style="font-size:11px;color:var(--warn)">已满</span>' : ''))
           : String(bound);
+        let addrCell = '';
+        if(isApi){
+          const curProto = String(s.api_protocol || '').toLowerCase();
+          const curTtl = (s.api_ttl === undefined || s.api_ttl === null) ? 300 : Number(s.api_ttl);
+          const curProxyDisp = s.url ? (HIDE_PROXY_CREDS ? maskProxyUrl(s.url) : s.url) : '';
+          const expStr = curTtl > 0 && s.api_expires_at ? (' · 到期 ' + formatSlotApiTime(s.api_expires_at)) : '';
+          let statusHtml = '';
+          if(s.api_error){
+            statusHtml = '<span style="color:var(--bad)">提取失败: ' + esc(s.api_error) + '</span>'
+              + (curProxyDisp ? (' <span class="mono" style="color:var(--dim)">(' + esc(curProxyDisp) + ')</span>') : '');
+          }else if(curProxyDisp){
+            statusHtml = '<span class="mono">' + esc(curProxyDisp) + '</span>' + esc(expStr);
+          }else{
+            statusHtml = '<span style="color:var(--dim-light)">保存后自动提取</span>';
+          }
+          addrCell = '<input value="' + esc(apiUrlVal) + '"'
+            + (apiMasked
+                ? ' readonly title="已隐藏敏感参数，点击下方「显示代理密码」后可编辑"'
+                : ' oninput="onSlotApiUrlInput(' + i + ', this.value)"')
+            + ' class="slot-input mono">'
+            + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px;font-size:11px;color:var(--dim)">'
+            +   '<label style="display:inline-flex;align-items:center;gap:4px">协议 '
+            +     '<select class="slot-input" style="width:auto;padding:2px 4px;font-size:11px" onchange="onSlotApiProtocolChange(' + i + ', this.value)">'
+            +       '<option value=""' + (curProto === '' ? ' selected' : '') + '>自动(HTTP)</option>'
+            +       '<option value="http"' + (curProto === 'http' ? ' selected' : '') + '>HTTP</option>'
+            +       '<option value="https"' + (curProto === 'https' ? ' selected' : '') + '>HTTPS</option>'
+            +       '<option value="socks5"' + (curProto === 'socks5' ? ' selected' : '') + '>SOCKS5</option>'
+            +       '<option value="socks5h"' + (curProto === 'socks5h' ? ' selected' : '') + '>SOCKS5H</option>'
+            +     '</select>'
+            +   '</label>'
+            +   '<label style="display:inline-flex;align-items:center;gap:4px">刷新(秒) '
+            +     '<input type="number" min="0" max="86400" step="10" value="' + (isFinite(curTtl) ? curTtl : 300) + '" placeholder="0=手动/故障换" oninput="onSlotApiTtlInput(' + i + ', this.value)" class="slot-input" style="width:70px;padding:2px 4px;font-size:11px;text-align:center">'
+            +   '</label>'
+            + '</div>'
+            + '<div style="font-size:11px;color:var(--dim);margin-top:3px;word-break:break-all">' + statusHtml + '</div>';
+        }else{
+          addrCell = '<input value="' + esc(urlVal) + '"'
+            + (masked
+                ? ' readonly title="已隐藏代理密码，点击下方「显示代理密码」后可编辑"'
+                : ' oninput="PROXY_SLOTS[' + i + '].url=this.value; onSlotAddressInput(' + i + ', this.value)"')
+            + ' class="slot-input mono">';
+        }
         return '<tr>'
           + '<td data-label="名称"><input value="' + esc(s.name || '') + '" placeholder="' + esc(s.label || '') + '" oninput="PROXY_SLOTS[' + i + '].name=this.value; markSlotsDirty()" class="slot-input"></td>'
-          + '<td data-label="代理地址"><input value="' + esc(urlVal) + '"'
-          +   (masked
-                ? ' readonly title="已隐藏代理密码，点击下方「显示代理密码」后可编辑"'
-                : ' oninput="PROXY_SLOTS[' + i + '].url=this.value; markSlotsDirty()"')
-          +   ' class="slot-input mono"></td>'
+          + '<td data-label="代理地址">' + addrCell + '</td>'
           + '<td data-label="出口">' + slotExitHtml(s) + tplBadge + '</td>'
           + '<td style="text-align:center" data-label="绑定上限"><input type="number" min="0" max="10000" step="1" value="' + (maxA > 0 ? maxA : '') + '" placeholder="不限" oninput="onSlotMaxAccountsInput(' + i + ', this.value)" class="slot-input" style="width:72px;text-align:center"></td>'
           + '<td style="text-align:center" data-label="启用"><input type="checkbox" ' + (s.enabled === false ? '' : 'checked')
           +   ' onchange="PROXY_SLOTS[' + i + '].enabled=this.checked; markSlotsDirty()"></td>'
           + '<td style="text-align:center" data-label="绑定账号">' + boundHtml + '</td>'
           + '<td style="text-align:center;white-space:nowrap" data-label="">'
+          +   (isApi ? ('<button class="sec mini" onclick="refreshProxySlot(' + i + ', this)">换 IP</button> ') : '')
           +   '<button class="sec mini" onclick="testProxySlot(' + i + ', this)">测试</button> '
           +   '<button class="danger mini" onclick="removeProxySlot(' + i + ')">删除</button>'
           + '</td></tr>';
@@ -36672,7 +36881,7 @@ function renderProxySlots(){
           ? ('<button class="sec mini" onclick="toggleProxyCredsMask()">' + (HIDE_PROXY_CREDS ? '显示代理密码' : '隐藏代理密码') + '</button>')
           : '')
     + '</div>'
-    + '<div class="legend"><span>「绑定账号」只统计已启用账号；停用账号会自动释放槽位，重新启用后需重新绑定。在网关页账号表的「出口」下拉中调整绑定。名称留空时按出口自动显示「国家 类型」，点「测试」会补全出口信息并据此命名。</span><span>「绑定上限」填 0 或留空表示不限；填 1 即单槽独占（配合静态/独享出口可实现一号一 IP）。</span><span>代理池粘滞模板：在用户名中写入 {uid}（如 http://user-session-{uid}:pass@host:port），每个账号自动派生独立粘滞会话。</span></div>';
+    + '<div class="legend"><span>「绑定账号」只统计已启用账号；停用账号会自动释放槽位，重新启用后需重新绑定。在网关页账号表的「出口」下拉中调整绑定。名称留空时按出口自动显示「国家 类型」，点「测试」会补全出口信息并据此命名。</span><span>「绑定上限」填 0 或留空表示不限；填 1 即单槽独占（配合静态/独享出口可实现一号一 IP）。</span><span>代理池粘滞模板：在用户名中写入 {uid}（如 http://user-session-{uid}:pass@host:port），每个账号自动派生独立粘滞会话。</span><span>API 动态代理：直接粘贴提取链接（如 91HTTP / JSON / 文本列表），保存后自动提取 IP，支持一键「换 IP」、定时刷新与故障自动轮换；未被启用账号绑定时不会自动消耗提取额度。</span></div>';
   applyTableSort('slotList');
 }
 
@@ -36700,7 +36909,12 @@ async function saveProxySlots(btn){
       SLOTS_DIRTY = false;
       renderProxySlots();
       await loadAccounts();
-      toast('已保存 ' + PROXY_SLOTS.length + ' 个代理槽', 'ok');
+      const failed = Array.isArray(r.refresh_results) ? r.refresh_results.filter(x => !x.ok) : [];
+      if(failed.length){
+        toast('已保存 ' + PROXY_SLOTS.length + ' 个代理槽，但 ' + failed.length + ' 个提取失败: ' + (failed[0].error || 'unknown'), 'warn');
+      }else{
+        toast('已保存 ' + PROXY_SLOTS.length + ' 个代理槽', 'ok');
+      }
   }catch(e){
     toast('保存失败: ' + e.message, 'bad');
   }finally{
@@ -36708,9 +36922,46 @@ async function saveProxySlots(btn){
   }
 }
 
+async function refreshProxySlot(index, btn){
+  const s = PROXY_SLOTS[index];
+  if(!s || !s.api_url){ toast('槽位还没有填写代理提取链接', 'warn'); return; }
+  if(btn){ btn.disabled = true; btn.textContent = '换 IP 中...'; }
+  try{
+    let id = s.id;
+    if(!id || SLOTS_DIRTY){
+      const savedRes = await postJSON('/proxy/slots/save', {slots: slotPayload()});
+      PROXY_SLOTS = savedRes.slots || [];
+      SLOTS_DIRTY = false;
+      renderProxySlots();
+      id = (PROXY_SLOTS[index] || {}).id;
+    }
+    const r = await postJSON('/proxy/slots/refresh', {id: id, probe: true});
+    const row = PROXY_SLOTS[index];
+    if(row && r.slot){
+      ['url', 'api_refreshed_at', 'api_expires_at', 'api_error', 'ip', 'country', 'country_code', 'ip_type', 'isp', 'asn', 'probed_at'].forEach(k => {
+        if(r.slot[k] !== undefined) row[k] = r.slot[k];
+      });
+      if(r.slot.name) row.name = r.slot.name;
+      row.label = row.name || autoSlotName(row) || row.id;
+      renderProxySlots();
+    }
+    if(r.ok){
+      const disp = r.exit_ip || (HIDE_PROXY_CREDS ? maskProxyUrl(r.url) : r.url);
+      const where = [r.country, ipTypeLabel(r.ip_type)].filter(Boolean).join(' ');
+      toast('已更换代理 ' + disp + (where ? ' · ' + where : ''), 'ok');
+    }else{
+      toast('换 IP 失败: ' + (r.error || 'unknown'), 'bad');
+    }
+  }catch(e){
+    toast('换 IP 失败: ' + e.message, 'bad');
+  }finally{
+    if(btn){ btn.disabled = false; btn.textContent = '换 IP'; }
+  }
+}
+
 async function testProxySlot(index, btn){
   const s = PROXY_SLOTS[index];
-  if(!s || !s.url){ toast('槽位还没有填写代理地址', 'warn'); return; }
+  if(!s || (!s.url && !s.api_url)){ toast('槽位还没有填写代理地址', 'warn'); return; }
   if(btn){ btn.disabled = true; btn.textContent = '测试中...'; }
   try{
     let id = s.id;
@@ -36722,18 +36973,16 @@ async function testProxySlot(index, btn){
       id = (PROXY_SLOTS[index] || {}).id;
     }
     const r = await postJSON('/proxy/slots/test', {id: id});
+    const row = PROXY_SLOTS[index];
+    if(row && r.slot){
+      ['url', 'api_refreshed_at', 'api_expires_at', 'api_error', 'ip', 'country', 'country_code', 'ip_type', 'isp', 'asn', 'probed_at'].forEach(k => {
+        if(r.slot[k] !== undefined) row[k] = r.slot[k];
+      });
+      if(r.slot.name) row.name = r.slot.name;
+      row.label = row.name || autoSlotName(row) || row.id;
+      renderProxySlots();
+    }
     if(r.ok){
-      // 服务端已把出口信息写进槽位，这里只把这一行同步过来，不整表重载——
-      // 其他行里还没保存的输入都还在 PROXY_SLOTS 里，重绘不会丢。
-      const row = PROXY_SLOTS[index];
-      if(row && r.slot){
-        ['ip', 'country', 'country_code', 'ip_type', 'isp', 'asn', 'probed_at'].forEach(k => {
-          if(r.slot[k] !== undefined) row[k] = r.slot[k];
-        });
-        if(r.slot.name) row.name = r.slot.name;
-        row.label = row.name || autoSlotName(row) || row.id;
-        renderProxySlots();
-      }
       const where = [r.country, ipTypeLabel(r.ip_type)].filter(Boolean).join(' ');
       toast('出口 ' + r.exit_ip + (where ? ' · ' + where : '') + '（' + r.latency_ms + 'ms）', 'ok');
     }else{

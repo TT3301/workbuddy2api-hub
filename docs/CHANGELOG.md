@@ -1,3 +1,12 @@
+## v2.9.5
+
+- **原生 API 提取型动态代理槽**：新增纯标准库 `backend/wb_proxy_api.py`（已登记 `release/portable.txt`），代理槽可直接粘贴 91HTTP / JSON / 文本列表等提取链接并自动切换为「API 动态」模式；支持保存自动首提、一键「换 IP」、按 TTL 定时刷新（空闲未绑定槽位跳过自动刷新避免消耗额度）、HTTP 407 与连接异常异步轮换（15s 冷却）、失败退避并保留旧可用 IP、默认脱敏敏感参数与提取代理密码；Go 网关兼容 `api_*` 元数据且未提取前不回退直连；新增 `tests/_test_proxy_api_slots.py`、`tests/_test_proxy_api_ui.js` 与 Go `TestDiskAccountsApiDynamicProxySlot`。
+- **P0 积分单位与切片包记账修复**：`backend/wb_accounts.py` 与 Go `gateway/cmd/wb-gateway/disk_settings_schedule.go` 支持积分单位识别与 NaN/Inf/负数清洗；CN 详细与回退路径按 `AccountId` 去重，将非积分包（如 `point`）移出 credits 总额并记录到 `resource_points_remain`，暴露 `daily_slice_packages`（`CapacityType == 4`），到期计算跳过非积分包；新增 `tests/_test_credit_unit_and_slice_packages.py`。
+- **P1 稳定性、调度与协议对齐**：
+  - **存储、签到与刷新**：Python/Go 全量 SQLite 锁超时统一提升至 30s；签到安全封禁持久化至北京时间次日零点；非吊销刷新指数退避（60→960s，同原因 6 次/总计 12 次）与在途成功时间戳防回写；注销/吊销持有保护与 active desktop client UID 跳过；登录限流（池 8/min、同 UID 3/30min）；调度器优先处理 `auth_failed_401` 与 1 小时内到期账号；禁用账号跳过积分请求与探测；JWT-only 企业判断修复；CN 自动切换产品排除 `cli`；不确定刷新继承校验 refresh/access token 均未变。
+  - **工具、流式与端点**：全模型内联工具 schema、DSML `string="false"` 解码与竖线归一化、`<thinking>` 提取/流式拆分与 reasoning echo 清理、`11128` 裸文本消毒、`11153` 末尾工具消息修复（追加空 assistant 并按账号+模型记忆重试一次）、正常流终止 `[DONE]` 修正；Go 限制持有返回明确 429 + `Retry-After` 且裸 500 不误记冷却；CN Linux 身份与 `www.workbuddy.cn` 端点对齐。
+- **测试**：全套 **425 个套件（318 Python + 107 JS）** 与 Go 4/4 包全量测试全部通过。
+
 ## v2.9.4
 
 - **账号表表头多选筛选（WPS / Excel 风格）**：为 WorkBuddy（`档位 / 标签 / 调用 / 状态 / 任务 / 活动 / 出口`）、CodeArts（`状态 / 出口 / 签到`）与小浣熊（`标签 / 状态 / 活动 / 出口`）三张账号表添加表头漏斗多选筛选（列内 OR、跨列 AND、联动计数、保留 0 命中已选项、搜索/全选/反选/清空/仅选），点击漏斗不触发排序且保持 `th.textContent` 清洁；新增 `tests/_test_account_col_filter.js`。

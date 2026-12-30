@@ -24,6 +24,7 @@ import time
 
 import wb_client_aliases
 import wb_model_fallback
+import wb_proxy_api
 import wb_time
 
 DEFAULT_PANEL_PASSWORD = "admin"
@@ -4997,6 +4998,50 @@ def normalize_proxy_url(url):
     return "%s://%s" % (scheme, raw)
 
 
+def is_proxy_api_url(url):
+    """Whether ``url`` looks like an HTTP(S) proxy extraction API endpoint."""
+    return wb_proxy_api.is_proxy_api_url(url)
+
+
+def _clean_slot_api_fields(entry, raw_api_url):
+    """Normalize optional API-extracted dynamic proxy metadata."""
+    raw_ttl = entry.get("api_ttl")
+    api_ttl = wb_proxy_api.DEFAULT_API_TTL
+    if raw_ttl is not None and not isinstance(raw_ttl, bool):
+        try:
+            if isinstance(raw_ttl, float) and not raw_ttl.is_integer():
+                raise ValueError("not an integer")
+            parsed_ttl = (int(raw_ttl.strip())
+                          if isinstance(raw_ttl, str) else int(raw_ttl))
+            if parsed_ttl <= 0:
+                api_ttl = 0
+            else:
+                api_ttl = max(wb_proxy_api.MIN_API_TTL,
+                              min(parsed_ttl, wb_proxy_api.MAX_API_TTL))
+        except (TypeError, ValueError):
+            api_ttl = wb_proxy_api.DEFAULT_API_TTL
+    api_protocol = str(entry.get("api_protocol") or "").strip().lower()
+    if api_protocol not in wb_proxy_api.VALID_PROTOCOLS:
+        api_protocol = ""
+    try:
+        api_refreshed_at = max(0, int(entry.get("api_refreshed_at") or 0))
+    except (TypeError, ValueError):
+        api_refreshed_at = 0
+    try:
+        api_expires_at = max(0, int(entry.get("api_expires_at") or 0))
+    except (TypeError, ValueError):
+        api_expires_at = 0
+    api_error = str(entry.get("api_error") or "").strip()[:300]
+    return {
+        "api_url": raw_api_url,
+        "api_ttl": api_ttl,
+        "api_protocol": api_protocol,
+        "api_refreshed_at": api_refreshed_at,
+        "api_expires_at": api_expires_at,
+        "api_error": api_error,
+    }
+
+
 def _clean_slot_entry(entry, fallback_id=None):
     """Normalize one stored slot; returns None when unusable.
 
@@ -5007,8 +5052,19 @@ def _clean_slot_entry(entry, fallback_id=None):
     """
     if not isinstance(entry, dict):
         return None
-    url = normalize_proxy_url(entry.get("url"))
-    if not url:
+    raw_api_url = str(entry.get("api_url") or "").strip()
+    raw_url = str(entry.get("url") or "").strip()
+    if not raw_api_url and is_proxy_api_url(raw_url):
+        raw_api_url = raw_url
+        raw_url = ""
+    if raw_api_url and not is_proxy_api_url(raw_api_url):
+        raw_api_url = ""
+    if raw_api_url and raw_url and is_proxy_api_url(raw_url):
+        if raw_url != raw_api_url:
+            raw_api_url = raw_url
+        raw_url = ""
+    url = normalize_proxy_url(raw_url) if raw_url else ""
+    if not url and not raw_api_url:
         return None
     slot_id = str(entry.get("id") or "").strip()
     if not slot_id:
@@ -5029,7 +5085,7 @@ def _clean_slot_entry(entry, fallback_id=None):
                 max_accounts = min(parsed_max, 10000)
         except (TypeError, ValueError):
             max_accounts = 0
-    return {
+    cleaned = {
         "id": slot_id,
         "name": str(entry.get("name") or "").strip(),
         "url": url,
@@ -5043,6 +5099,9 @@ def _clean_slot_entry(entry, fallback_id=None):
         "asn": str(entry.get("asn") or "").strip(),
         "probed_at": probed_at,
     }
+    if raw_api_url:
+        cleaned.update(_clean_slot_api_fields(entry, raw_api_url))
+    return cleaned
 
 
 def _next_slot_id(existing):
@@ -5072,11 +5131,15 @@ def proxy_slots(accounts_dir):
     out, seen = [], set()
     for raw in stored:
         entry = _clean_slot_entry(raw)
-        if entry and entry["url"] not in seen:
+        if not entry:
+            continue
+        if not entry.get("api_url"):
+            if entry["url"] in seen:
+                continue
             seen.add(entry["url"])
-            if not entry["id"]:
-                entry["id"] = _next_slot_id(out)
-            out.append(entry)
+        if not entry["id"]:
+            entry["id"] = _next_slot_id(out)
+        out.append(entry)
     return out
 
 
@@ -5093,8 +5156,13 @@ def set_proxy_slots(accounts_dir, slots):
         stored = stored if isinstance(stored, list) else []
 
         seq = _slot_seq(data)
+        prev_by_id = {}
         # Seed from both the incoming and the outgoing list, so an id that is
         # being removed in this very save can never be handed to a new entry.
+        for raw_prev in stored:
+            prev_clean = _clean_slot_entry(raw_prev)
+            if prev_clean and prev_clean["id"]:
+                prev_by_id[prev_clean["id"]] = prev_clean
         for entry in list(stored) + list(slots or []):
             if not isinstance(entry, dict):
                 continue
@@ -5108,12 +5176,29 @@ def set_proxy_slots(accounts_dir, slots):
         cleaned, seen = [], set()
         for raw in slots or []:
             entry = _clean_slot_entry(raw)
-            if not entry or entry["url"] in seen:
+            if not entry:
                 continue
-            seen.add(entry["url"])
+            if not entry.get("api_url"):
+                if entry["url"] in seen:
+                    continue
+                seen.add(entry["url"])
             if not entry["id"] or any(e["id"] == entry["id"] for e in cleaned):
                 seq += 1
                 entry["id"] = "slot-%d" % seq
+            elif entry.get("api_url"):
+                prev = prev_by_id.get(entry["id"])
+                if prev and prev.get("api_url") != entry["api_url"]:
+                    entry["url"] = ""
+                    entry["api_refreshed_at"] = 0
+                    entry["api_expires_at"] = 0
+                    entry["api_error"] = ""
+                    entry["ip"] = ""
+                    entry["country"] = ""
+                    entry["country_code"] = ""
+                    entry["ip_type"] = ""
+                    entry["isp"] = ""
+                    entry["asn"] = ""
+                    entry["probed_at"] = 0
             cleaned.append(entry)
         data["proxy_slots"] = cleaned
         data["proxy_slot_seq"] = seq

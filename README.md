@@ -15,7 +15,7 @@
 > **风险提示**：2026-10-23 起上游显著收紧非官方客户端拦截；本项目仅供协议学习与个人自用，请优先使用官方客户端，勿用主账号、勿共享或转售，使用导致的限流、风控或封禁由使用者自行承担。
 
 <p align="center">
-  <a href="https://github.com/niyouqianma/workbuddy2api-hub/releases"><img src="https://img.shields.io/badge/Release-v2.9.4-2496ED?style=flat-square" alt="Version 2.9.4"></a>
+  <a href="https://github.com/niyouqianma/workbuddy2api-hub/releases"><img src="https://img.shields.io/badge/Release-v2.9.5-2496ED?style=flat-square" alt="Version 2.9.5"></a>
   <img src="https://img.shields.io/badge/Python-3.9+-blue.svg?style=flat-square" alt="Python">
   <img src="https://img.shields.io/badge/API-OpenAI_Compatible-412991?style=flat-square" alt="OpenAI API">
   <img src="https://img.shields.io/badge/Dual_Engine-Python_&_Go-0DBD8B?style=flat-square" alt="Dual Engine">
@@ -202,10 +202,20 @@ export PYTHONPATH=backend   # PowerShell: $env:PYTHONPATH = "backend"
 python -X utf8 tests/run_all.py
 ```
 
-- 417 个套件：311 个 Python + 106 个 JS（`node` 须在 `PATH` 上）。
+- 425 个套件：318 个 Python + 107 个 JS（`node` 须在 `PATH` 上）。
 - 完整版本更新历史请参阅 [**docs/CHANGELOG.md**](https://github.com/niyouqianma/workbuddy2api-hub/blob/main/docs/CHANGELOG.md)。
 
 ---
+
+### v2.9.5
+
+- **原生 API 提取型动态代理槽**：新增纯标准库 `backend/wb_proxy_api.py`（已登记 `release/portable.txt`），代理槽可直接粘贴 91HTTP / JSON / 文本列表提取链接并自动切换为「API 动态」模式；支持保存自动首提、一键「换 IP」、按 TTL 定时续期（空闲未绑定槽位跳过自动刷新避免消耗额度）、HTTP 407 / 连接故障异步轮换（15s 冷却）、失败退避保留旧 IP、默认隐藏敏感参数与提取代理密码，并兼容 Go 网关（未提取前不回退直连）；新增 `tests/_test_proxy_api_slots.py`、`tests/_test_proxy_api_ui.js` 与 Go `TestDiskAccountsApiDynamicProxySlot`。
+- **Native API-extracted dynamic proxy slots**: Adds stdlib `backend/wb_proxy_api.py` (registered in `release/portable.txt`) so proxy slots accept extraction URLs (91HTTP / JSON / text lists) directly with auto-detection on paste, auto-extraction on save, one-click Rotate IP, TTL refresh (skipping idle unbound slots to preserve quota), HTTP 407 / transport error auto-rotation (15s cooldown), backoff preserving the last good IP, secret masking for both API params and extracted credentials, and Go gateway compatibility without direct fallback (`_test_proxy_api_slots.py`, `_test_proxy_api_ui.js`, `TestDiskAccountsApiDynamicProxySlot`).
+- **P0 积分单位与切片包记账修复**：`wb_accounts.py` 与 Go `disk_settings_schedule.go` 支持积分单位识别与 NaN/Inf/负数清洗，CN 详细/回退路径按 `AccountId` 去重，将非积分包（如 `point`）移出 credits 总额并归入 `resource_points_remain`，暴露 `daily_slice_packages` 且到期计算跳过非积分包；新增 `tests/_test_credit_unit_and_slice_packages.py`。
+- **P0 credit unit & slice-package accounting**: Adds unit-aware parsing and NaN/Inf/negative clamping across `wb_accounts.py` and Go `disk_settings_schedule.go`, deduplicates CN packages by `AccountId`, excludes non-credit packages (e.g. `point`) from credit totals into `resource_points_remain`, exposes `daily_slice_packages`, and skips non-credit packages in expiry calculations (`_test_credit_unit_and_slice_packages.py`).
+- **P1 稳定性、调度与协议对齐**：SQLite 锁超时统一提升至 30s；签到安全封禁持久化至北京时间次日零点；刷新非吊销指数退避（60→960s）与在途成功时间戳防回写；注销/吊销持有保护与 active desktop client UID 跳过；登录限流与紧急账号优先调度；全模型工具 schema 内联、DSML `string="false"` 解码、`<thinking>` 流式拆分与 reasoning echo 清理、`11128` 消毒、`11153` 末尾工具消息修复、正常流终止 `[DONE]` 修正；Go 限制持有返回 429 + `Retry-After` 且裸 500 不误记冷却；CN Linux 身份与 `www.workbuddy.cn` 端点对齐。
+- **P1 resilience, scheduler & protocol parity**: Raises SQLite lock timeouts to 30s; persists Beijing-midnight check-in security blocks; adds refresh exponential backoff (60→960s) and stale in-flight write-back guards; honors revocation wave holds and active desktop client UID skip; adds login rate limiting and urgent scheduler priority; enables inline tool schemas for all models, DSML `string="false"` decoding, streaming `<thinking>` splitting & echo stripping, `11128` sanitization, `11153` trailing-tool repair, and SSE `[DONE]` fixes; returns 429 + `Retry-After` on Go restriction holds without blaming bare 500s; aligns CN Linux identity and `www.workbuddy.cn` endpoints.
+- **测试**：全套 **425 个套件（318 Python + 107 JS）** 与 Go 4/4 包测试全部通过。
 
 ### v2.9.4
 

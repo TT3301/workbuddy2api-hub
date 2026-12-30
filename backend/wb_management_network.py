@@ -35,6 +35,19 @@ def proxy_slots(app, handler, path, payload):
             saved = wb_settings.set_proxy_slots(app.ACCOUNTS_DIR, cleaned)
         except wb_settings.SettingsCorrupt as exc:
             return handler._error(409, str(exc), "settings_corrupt")
+        refresh_results = []
+        pending_api = [s for s in saved if s.get("enabled") and s.get("api_url") and not s.get("url")]
+        if pending_api and hasattr(app, "refresh_proxy_slot"):
+            for slot in pending_api[:5]:
+                res = app.refresh_proxy_slot(
+                    slot["id"], force=True, reason="save", probe=False
+                )
+                refresh_results.append({
+                    "id": slot["id"],
+                    "ok": bool(res.get("ok")),
+                    "error": res.get("error", ""),
+                })
+            saved = wb_settings.proxy_slots(app.ACCOUNTS_DIR)
         if app.POOL:
             # A slot may have been removed: unbind anyone still naming it
             # before recomputing, so a stale id cannot survive.
@@ -45,6 +58,7 @@ def proxy_slots(app, handler, path, payload):
                     % dropped)
         try:
             dropped_ca = wb_codearts.drop_missing_bindings(app.ACCOUNTS_DIR, saved)
+            wb_codearts.apply_proxy_slots(app.ACCOUNTS_DIR, saved)
             if dropped_ca:
                 app.log("proxy slots: unbound %d CodeArts account(s) from "
                     "removed slots" % dropped_ca)
@@ -52,18 +66,60 @@ def proxy_slots(app, handler, path, payload):
             app.log("proxy slots: CodeArts rebind failed: %s" % exc)
         try:
             dropped_rc = wb_raccoon.drop_missing_bindings(app.ACCOUNTS_DIR, saved)
+            wb_raccoon.apply_proxy_slots(app.ACCOUNTS_DIR, saved)
             if dropped_rc:
                 app.log("proxy slots: unbound %d Raccoon account(s) from "
                     "removed slots" % dropped_rc)
         except Exception as exc:
             app.log("proxy slots: Raccoon rebind failed: %s" % exc)
         app.log("proxy slots saved: %d slot(s)" % len(saved))
-        return handler._json(200, {"slots": app.proxy_slots_view()})
+        body = {"slots": app.proxy_slots_view()}
+        if refresh_results:
+            body["refresh_results"] = refresh_results
+        return handler._json(200, body)
+    if path == "/proxy/slots/refresh":
+        slot_id = str(payload.get("id") or "").strip()
+        slot = wb_settings.find_proxy_slot(app.ACCOUNTS_DIR, slot_id)
+        if slot is None:
+            return handler._error(404, "no such proxy slot")
+        if not slot.get("api_url"):
+            return handler._error(400, "slot is not an API dynamic proxy",
+                                  "invalid_request_error")
+        probe_flag = payload.get("probe", True) is not False
+        res = app.refresh_proxy_slot(
+            slot_id, force=True, reason="manual", probe=probe_flag
+        )
+        return handler._json(200, res)
     if path == "/proxy/slots/test":
         slot_id = str(payload.get("id") or "").strip()
         slot = wb_settings.find_proxy_slot(app.ACCOUNTS_DIR, slot_id)
         if slot is None:
             return handler._error(404, "no such proxy slot")
+        if slot.get("api_url"):
+            cur_url = str(slot.get("url") or "").strip()
+            api_ttl = int(slot.get("api_ttl") or 0)
+            api_exp = int(slot.get("api_expires_at") or 0)
+            expired = bool(api_ttl > 0 and api_exp > 0 and time.time() >= api_exp)
+            if not cur_url or expired:
+                if hasattr(app, "refresh_proxy_slot"):
+                    res = app.refresh_proxy_slot(
+                        slot_id, force=True, reason="test", probe=False
+                    )
+                    if not res.get("ok"):
+                        return handler._json(200, {
+                            "ok": False,
+                            "id": slot_id,
+                            "error": res.get("error") or "API 提取失败",
+                            "slot": res.get("slot"),
+                        })
+                    slot = wb_settings.find_proxy_slot(app.ACCOUNTS_DIR, slot_id) or slot
+            if not slot.get("url"):
+                return handler._json(200, {
+                    "ok": False,
+                    "id": slot_id,
+                    "error": slot.get("api_error") or "API 提取失败",
+                    "slot": slot,
+                })
         probe = app.probe_proxy_intel(slot["url"])
         reply = dict(probe)
         reply["id"] = slot_id
