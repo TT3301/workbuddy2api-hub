@@ -15,7 +15,7 @@
 > **风险提示**：2026-10-23 起上游显著收紧非官方客户端拦截；本项目仅供协议学习与个人自用，请优先使用官方客户端，勿用主账号、勿共享或转售，使用导致的限流、风控或封禁由使用者自行承担。
 
 <p align="center">
-  <a href="https://github.com/niyouqianma/workbuddy2api-hub/releases"><img src="https://img.shields.io/badge/Release-v2.9.5-2496ED?style=flat-square" alt="Version 2.9.5"></a>
+  <a href="https://github.com/niyouqianma/workbuddy2api-hub/releases"><img src="https://img.shields.io/badge/Release-v2.9.6-2496ED?style=flat-square" alt="Version 2.9.6"></a>
   <img src="https://img.shields.io/badge/Python-3.9+-blue.svg?style=flat-square" alt="Python">
   <img src="https://img.shields.io/badge/API-OpenAI_Compatible-412991?style=flat-square" alt="OpenAI API">
   <img src="https://img.shields.io/badge/Dual_Engine-Python_&_Go-0DBD8B?style=flat-square" alt="Dual Engine">
@@ -23,6 +23,14 @@
 </p>
 
 ## 合作伙伴
+
+<a href="https://familypro.io/cn/products/gpt-top-up?invite=ZYADFVRD&utm_source=workbuddy2api-hub&promo=WBAH"><img width="1280" height="160" alt="FamilyPro GPT 代充" src="docs/images/familypro_banner.jpg" /></a>
+
+FamilyPro｜稳定运营 3 年的 AI 会员购买优惠平台，提供 ChatGPT Plus 原账号直充，无需海外信用卡，支持支付宝支付，通常几分钟到账。充值失败全额退款，掉会员有质保。访问产品链接直接获取 95 折优惠（优惠码：`WBAH`）。
+
+GPT代充直达链接：[访问FamilyPro官网](https://familypro.io/cn/products/gpt-top-up?invite=ZYADFVRD&utm_source=workbuddy2api-hub&promo=WBAH)
+
+---
 
 <a href="https://www.ipwo.net/?ref=githubworkbuddy2apihub"><img width="5120" height="601" alt="IPWO 住宅代理" src="https://github.com/user-attachments/assets/e74e1c0a-d60f-46df-ae2f-84cbfb796db2" /></a>
 
@@ -202,10 +210,24 @@ export PYTHONPATH=backend   # PowerShell: $env:PYTHONPATH = "backend"
 python -X utf8 tests/run_all.py
 ```
 
-- 425 个套件：318 个 Python + 107 个 JS（`node` 须在 `PATH` 上）。
+- 431 个套件：321 个 Python + 110 个 JS（`node` 须在 `PATH` 上）。
 - 完整版本更新历史请参阅 [**docs/CHANGELOG.md**](https://github.com/niyouqianma/workbuddy2api-hub/blob/main/docs/CHANGELOG.md)。
 
 ---
+
+### v2.9.6
+
+- **慢速模式 + 临期账号优先（Python + Go + 面板 UI）**：新增 `slow_mode` 设置，支持按渠道（`cn` / `intl` / `codearts` / `raccoon`）锁定单健康账号、单连接、并发上限 `≤ 2`，繁忙时排队等待不拉起第二个号（且不阻塞其他渠道）；仅在当前账号触发限流/冷却/额度耗尽/401/不可用时才顺延切换；可选 `prefer_expiring`（选号/切号优先积分最早到期账号）；新增 `tests/_test_slow_mode.py`、`tests/_test_slow_mode_ui.js` 与 Go `slow_mode_test.go`。
+- **Per-channel Slow Mode & expiring-first selection (Python + Go + UI)**: Adds `slow_mode` to lock selected realms (`cn` / `intl` / `codearts` / `raccoon`) to a single healthy account with concurrency `≤ 2` and a single upstream connection, queueing without waking a second account and switching only on limit/cooldown/quota/401/error; optional `prefer_expiring` picks the soonest-expiring credits account first on start/switch (`_test_slow_mode.py`, `_test_slow_mode_ui.js`, `slow_mode_test.go`).
+- **代理槽定时健康探活与故障自动转移（#288）**：新增纯标准库 `backend/wb_proxy_health.py`（已登记 `release/portable.txt`）与 `proxy_health` 设置，支持定时探活、连续失败阈值标为「异常」并自动按策略（`none` / `other_slot` / `other_slot_or_direct` / `direct`）切换出口、恢复后自动切回原槽；新增 `POST /proxy/slots/health-check` 与面板探活条；新增 `tests/_test_proxy_health_failover.py`。
+- **Proxy slot health check & automatic failover (#288)**: Adds `backend/wb_proxy_health.py` and `proxy_health` settings for periodic probing, consecutive-failure `unhealthy` marking, automatic failover (`none` / `other_slot` / `other_slot_or_direct` / `direct`), automatic recovery back to the bound slot, `POST /proxy/slots/health-check`, and panel controls (`_test_proxy_health_failover.py`).
+- **OAuth 登录防 12153 与并发加固（整合 PR #289 + #290）**：未开启 `session_heartbeat` 时 `auth/state` 不再发送桌面在线设备头（`X-Device-Id` / `X-Channel-Device-Id` / `X-Device-Name`）；`poll_login` 换 token 显式 `retries=1`、入池后立即 `pop(state)` 避免慢签到期间重复消费；目录模式缺 `default.txt` 时登录借用 30 分钟内新鲜 `<uid>.txt`；前端 `pollLogin` 增加 60s 窗口去重与代际标记防竞态。
+- **OAuth login 12153 & concurrency hardening (PR #289 + #290)**: Gates desktop presence headers on `auth/state` behind `session_heartbeat.enabled`; enforces `retries=1` and early `pop(state)` before slow check-in in `poll_login`; adds directory-mode login token fallback; adds 60s in-flight deduplication and stale-response guard in frontend `pollLogin`.
+- **路由调度中心（整合 PR #291）**：新增 `backend/wb_routing_order.py` 与 Go 侧 `realmFirst` 支持，允许全局或按 Key 自定义 `model_fallback` 与 `realm_fallback` 优先级顺序，提供只读试算 `POST /settings/routing/preview`、24h 统计与一级「路由调度」页面。
+- **Routing control center (PR #291)**: Adds `backend/wb_routing_order.py` and Go `realmFirst` support for configurable global/per-key `model_fallback` vs `realm_fallback` ordering with preview API, 24h stats, and a top-level Routing page.
+- **设置页主题/布局一致与动态计数（整合 PR #292）**：传统与新版 `next` 布局的 `data-cat` / `data-settings-group` 严格统一，移除写死数字改为动态统计，并补充 `CONTRIBUTING.md` 硬性约束与 `tests/_test_settings_theme_parity.js`。
+- **Settings theme parity & dynamic counts (PR #292)**: Aligns `data-cat` and `data-settings-group` across classic and `next` layouts, replaces hardcoded badge/summary counts with dynamic `wbSyncSettingsCounts()`, and adds `_test_settings_theme_parity.js`.
+- **测试**：全套 **431 个套件（321 Python + 110 JS）** 与 Go 4/4 包测试全部通过。
 
 ### v2.9.5
 

@@ -25,14 +25,15 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
                   allow_product_switch=True,
                   pin_account=None, defer_egress_success=False,
                   allowed_accounts=None, allowed_models=None, extra_exclude=None,
-                  native_prepare=None):
+                  native_prepare=None, allow_model_fallback=True, routing_order=None):
     realm = target_realm or app.detect_model_realm(payload.get("model")) or app.CURRENT_REALM
     # Native leases own their own admission and release cycle.
     guard = None if native_prepare is not None else wb_accounts.CreditGuard(app, realm)
     try:
         result = _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_switch,
                                 pin_account, defer_egress_success, allowed_accounts, allowed_models,
-                                extra_exclude, native_prepare, guard)
+                                extra_exclude, native_prepare, guard,
+                                allow_model_fallback=allow_model_fallback)
         if guard and guard.held:
             guard.bind_response(result[0])
         return result
@@ -44,7 +45,7 @@ def open_upstream(payload, session_key=None, target_realm=None, prebuilt_body=No
 
 def _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_switch,
                    pin_account, defer_egress_success, allowed_accounts, allowed_models,
-                   extra_exclude, native_prepare, guard):
+                   extra_exclude, native_prepare, guard, allow_model_fallback=True):
     # Refresh the daily guards before picking. The scan underneath is
     # incremental and TTL-cached, so this is a stat() plus a cached dict on
     # the hot path, and an account parked by any of the guards is skipped
@@ -72,7 +73,10 @@ def _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_swi
         fb_cfg = wb_settings.model_fallback_config(app.ACCOUNTS_DIR)
     except Exception:
         fb_cfg = {"enabled": False, "auto_chain": False, "chains": {}}
-    fb_enabled = bool(fb_cfg.get("enabled"))
+    # The routing control center can move the cross-realm stage ahead of this
+    # one: the caller then drives the model chain itself, so this run must let
+    # the 6004 / quota error escape as RateLimited instead of hopping models.
+    fb_enabled = bool(fb_cfg.get("enabled")) and allow_model_fallback
 
     # Only pass `allowed` when the request actually carries a restriction: a
     # stub pool in tests (and any external pool implementation) keeps its old
@@ -345,22 +349,41 @@ def _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_swi
     affinity = getattr(app.POOL, "affinity", None)
     warm = set(affinity.recent(session_key)) if check_binding and affinity else set()
 
+    slow_cfg = wb_settings.slow_mode_for_realm(app.ACCOUNTS_DIR, realm)
+    slow_active = bool(slow_cfg.get("active"))
+    slow_limit = int(slow_cfg.get("max_concurrent") or 1)
+    slow_single_conn = bool(slow_active and slow_cfg.get("single_connection"))
+    slow_prefer_expiring = bool(slow_active and slow_cfg.get("prefer_expiring"))
+
+    def _effective_account_limit():
+        global_lim = wb_settings.account_max_concurrent(app.ACCOUNTS_DIR)
+        if slow_active:
+            return min(global_lim, slow_limit) if global_lim > 0 else slow_limit
+        return global_lim
+
     def pick_account():
         """按当前 exclude/busy 选一个账号，并占住它的在飞名额。
 
         即使不限额也追踪在途请求，确保运行中调低上限时计数准确。
         """
         nonlocal busy, revocation_held_remaining
+        eff_limit = _effective_account_limit()
         while True:
             exclude = tried | busy | guard_denied | revocation_held
-            kwargs = dict(realm=realm, session_key=session_key,
-                          exclude=exclude, model=model, page=affinity_page)
-            if allowed_accounts is not None:
-                kwargs["allowed"] = allowed_accounts
-            if check_binding:
-                deferred.clear()
-                kwargs["defer_bind"] = deferred
-            candidate = texts.pick_for_session(**kwargs) if texts else None
+            if slow_active and texts and hasattr(texts, "pick_slow_mode"):
+                candidate = texts.pick_slow_mode(
+                    realm=realm, exclude=exclude, model=model,
+                    allowed=allowed_accounts,
+                    prefer_expiring=slow_prefer_expiring)
+            else:
+                kwargs = dict(realm=realm, session_key=session_key,
+                              exclude=exclude, model=model, page=affinity_page)
+                if allowed_accounts is not None:
+                    kwargs["allowed"] = allowed_accounts
+                if check_binding:
+                    deferred.clear()
+                    kwargs["defer_bind"] = deferred
+                candidate = texts.pick_for_session(**kwargs) if texts else None
             if candidate is None:
                 return None
             rev_rem = app.session_revocation_hold_remaining(
@@ -370,6 +393,26 @@ def _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_swi
                 if revocation_held_remaining == 0.0 or rev_rem < revocation_held_remaining:
                     revocation_held_remaining = rev_rem
                 continue
+            if slow_active:
+                got = app.account_slot_acquire(
+                    candidate, limit=eff_limit, track_unlimited=True)
+                waited = 0.0
+                switch_now = False
+                while not got and waited < app.ACCOUNT_SLOT_WAIT_MAX:
+                    time.sleep(0.05)
+                    waited += 0.05
+                    if not candidate.ready(model=model):
+                        switch_now = True
+                        break
+                    got = app.account_slot_acquire(
+                        candidate, limit=eff_limit, track_unlimited=True)
+                if got:
+                    return candidate
+                if switch_now:
+                    # The locked account hit a limit while in flight: re-pick next.
+                    continue
+                busy.add(candidate.uid)
+                return None
             if app.account_slot_acquire(candidate, track_unlimited=True):
                 return candidate
             busy.add(candidate.uid)
@@ -574,8 +617,12 @@ def _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_swi
             try:
                 resp = wb_go_outbound.urlopen(
                     req, kind="chat", timeout=header_timeout, proxy=account.proxy,
-                    fallback=lambda: wb_accounts.urlopen(req, timeout=header_timeout,
-                                                         proxy=account.proxy))
+                    fallback=lambda: wb_accounts.urlopen(
+                        req, timeout=header_timeout, proxy=account.proxy,
+                        single_connection=slow_single_conn,
+                    ) if slow_single_conn else wb_accounts.urlopen(
+                        req, timeout=header_timeout, proxy=account.proxy,
+                    ))
                 # 流式「正文响应超时」= 首包后相邻数据之间的最大空闲；
                 # 非流式在 _chat_nonstream_response 里用同一个配置做总预算。
                 try:
@@ -617,6 +664,8 @@ def _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_swi
                 if fallback_hops > 0:
                     try:
                         resp._wb_fallback_from = initial_model
+                        resp._wb_fallback_stage = "model_fallback"
+                        resp._wb_fallback_hops = fallback_hops
                     except Exception:
                         pass
                 slot_held = None
@@ -1268,7 +1317,7 @@ def _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_swi
         # 名额全满：账号本身完全健康，只是每个都在跑别的请求。必须报得比
         # 「全部停用/冷却/过期」清楚——否则排查的人会去看账号状态，而真正
         # 要做的只是等一两秒重发（或把上限调大）。
-        limit = wb_settings.account_max_concurrent(app.ACCOUNTS_DIR)
+        limit = _effective_account_limit()
         reason = ("every usable account is already serving %d concurrent "
                   "request(s) (account_max_concurrent=%d); retry shortly or "
                   "raise the cap" % (limit, limit))

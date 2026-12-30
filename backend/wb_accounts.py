@@ -362,7 +362,7 @@ def _refresh_before_send(exc):
                                                         wb_upstream_pool.RefreshNotSent)))
 
 
-def urlopen(req, timeout=30, proxy=""):
+def urlopen(req, timeout=30, proxy="", single_connection=False):
     """urlopen honouring an optional per-account proxy, over a keep-alive pool.
 
     urllib 的 AbstractHTTPHandler.do_open 会写死 Connection: close，每个请求都得
@@ -385,6 +385,9 @@ def urlopen(req, timeout=30, proxy=""):
             "keepalive_disabled", "TLS bridge requires WB_UPSTREAM_KEEPALIVE to be enabled")
     if wb_upstream_pool.enabled():
         try:
+            if single_connection:
+                return wb_upstream_pool.urlopen(
+                    req, timeout=timeout, proxy=proxy, single_connection=True)
             return wb_upstream_pool.urlopen(req, timeout=timeout, proxy=proxy)
         except wb_upstream_pool.PoolBypass as exc:
             if bridge_required:
@@ -6791,6 +6794,8 @@ class AccountPool(object):
         self._page_cursors = {}
         # uid 排序表的缓存：池成员没变就直接复用，变了重建（见 _page_ranks）。
         self._page_order_cache = None
+        # Slow mode: realm -> currently locked account uid.
+        self._slow_active = {}
         self.affinity = SessionAffinity()
 
     def load(self):
@@ -7357,19 +7362,18 @@ class AccountPool(object):
 
         if slots is None:
             slots = wb_settings.proxy_slots(self.dir)
-        by_id = {entry["id"]: entry for entry in slots if entry.get("enabled")}
+        policy = wb_settings.proxy_health_config(self.dir).get("failover_policy", "none")
         with self._lock:
             for account in self.accounts:
-                slot = by_id.get(account.proxy_slot)
-                if slot:
-                    account.proxy = wb_settings.resolve_proxy_url(
-                        slot["url"], uid=account.uid
-                    )
-                else:
-                    account.proxy = (
-                        wb_settings.resolve_proxy_url(account.proxy_legacy, uid=account.uid)
-                        if account.proxy_legacy else ""
-                    )
+                proxy_url, eff_slot = wb_settings.resolve_effective_slot_proxy(
+                    slots,
+                    account.proxy_slot,
+                    account.uid,
+                    failover_policy=policy,
+                    fallback_legacy=account.proxy_legacy,
+                )
+                account.proxy = proxy_url
+                account.effective_proxy_slot = eff_slot
 
     def apply_reserve_credits(self, values=None, free_models=None):
         """Re-resolve the low-credit guard for every account.
@@ -7857,6 +7861,81 @@ class AccountPool(object):
         if account is not None:
             return account
         return self._rotate_pick(snapshot, exclude, model, cursor_key=page)
+
+    def slow_active_uid(self, realm):
+        with self._lock:
+            return self._slow_active.get(str(realm or "").strip().lower(), "")
+
+    def slow_active_snapshot(self):
+        with self._lock:
+            return dict(self._slow_active)
+
+    def pick_slow_mode(self, realm=None, exclude=None, model=None, allowed=None,
+                       scope=None, prefer_expiring=False):
+        """Stick to one healthy account per realm; rotate only when it is limited."""
+        exclude = set(exclude or ())
+        rkey = str(realm or "").strip().lower()
+        with self._lock:
+            snapshot = [a for a in self.accounts if not realm or a.realm == realm]
+            pinned_uid = self._slow_active.get(rkey, "")
+        if scope is not None:
+            snapshot = [a for a in snapshot if wb_pool_scope.in_scope(a, scope)]
+        if allowed is not None:
+            snapshot = [a for a in snapshot if a.uid in allowed]
+        if not snapshot:
+            return None
+        now_ts = time.time()
+
+        def _eligible(acct):
+            if acct.uid in exclude:
+                return False
+            if float(getattr(acct, "degrade_until", 0.0) or 0.0) > now_ts:
+                return False
+            return bool(acct.ready(model=model))
+
+        prev_idx = -1
+        for i, acct in enumerate(snapshot):
+            if acct.uid == pinned_uid:
+                prev_idx = i
+                if _eligible(acct):
+                    return acct
+                break
+
+        # Start right after the previously locked account so switching advances
+        # deterministically to the next healthy peer.
+        ordered = (snapshot[prev_idx + 1:] + snapshot[:prev_idx + 1]
+                   if prev_idx >= 0 else snapshot)
+        if prefer_expiring:
+            candidates = []
+            for pos, acct in enumerate(ordered):
+                if not _eligible(acct):
+                    continue
+                exp_sec = None
+                fn = getattr(acct, "soonest_expiring_seconds", None)
+                if callable(fn):
+                    exp_sec = fn()
+                candidates.append((
+                    1 if acct.in_login_warmup(now_ts) else 0,
+                    0 if exp_sec is not None else 1,
+                    float(exp_sec) if exp_sec is not None else float("inf"),
+                    pos,
+                    acct,
+                ))
+            if candidates:
+                candidates.sort(key=lambda item: item[:4])
+                chosen = candidates[0][4]
+                with self._lock:
+                    self._slow_active[rkey] = chosen.uid
+                return chosen
+            return None
+        mature = [a for a in ordered if not a.in_login_warmup(now_ts)]
+        warming = [a for a in ordered if a.in_login_warmup(now_ts)]
+        for acct in mature + warming:
+            if _eligible(acct):
+                with self._lock:
+                    self._slow_active[rkey] = acct.uid
+                return acct
+        return None
 
     def pick(self, realm=None, exclude=None, model=None, page=None, allowed=None,
              scope=None):
@@ -8382,7 +8461,65 @@ class AccountPool(object):
                 return sanitize_header_value(tok)
         if not pool_dir:
             return ""
-        return sanitize_header_value(resolve_device_token(pool_dir, uid=""))
+        tok = sanitize_header_value(resolve_device_token(pool_dir, uid=""))
+        if tok:
+            return tok
+        return sanitize_header_value(self._fallback_login_device_token(pool_dir, realm))
+
+    def _fallback_login_device_token(self, pool_dir, realm):
+        """Directory mode without default.txt: borrow a fresh per-account token.
+
+        Strict per-UID lookup avoids cross-account fallback for runtime traffic,
+        but starting a brand-new CN OAuth session with no X-Device-Token at all
+        leaves the grant unbound to a TuringShield device. Prefer a token from an
+        account matching the configured default product, else the freshest file.
+        """
+        try:
+            cfg = wb_settings.upstream_config(pool_dir) or {}
+        except Exception:
+            cfg = {}
+        path = str(cfg.get("device_token_file") or "").strip()
+        if not path or not os.path.isdir(path):
+            return ""
+        try:
+            prefer_product = str(wb_settings.default_login_product(pool_dir, realm) or "")
+        except Exception:
+            prefer_product = ""
+        now = time.time()
+        candidates = []
+        try:
+            names = os.listdir(path)
+        except OSError:
+            return ""
+        for name in names:
+            if not name.endswith(".txt") or name == "default.txt":
+                continue
+            uid = name[:-4]
+            if not sanitize_device_token_uid(uid):
+                continue
+            full = os.path.join(path, name)
+            try:
+                if not os.path.isfile(full):
+                    continue
+                mtime = os.path.getmtime(full)
+                if now - mtime > 1800:
+                    continue
+            except OSError:
+                continue
+            prod = ""
+            try:
+                acct = self.get(uid)
+                prod = str(getattr(acct, "product", "") or "") if acct is not None else ""
+            except Exception:
+                prod = ""
+            rank = 0 if (prefer_product and prod == prefer_product) else 1
+            candidates.append((rank, -mtime, full))
+        candidates.sort()
+        for _rank, _mtime, full in candidates:
+            tok = _read_device_token_file(full)
+            if tok and valid_device_token(tok):
+                return tok
+        return ""
 
     def _start_login(self, realm, platform, slot_id, proxy_url, auto_slot):
         cfg = get_realm_config(realm)
@@ -8403,9 +8540,19 @@ class AccountPool(object):
         login_device_token = "" if cn_linux else self._login_device_token(realm)
         if login_device_token:
             headers["X-Device-Token"] = login_device_token
-        login_device_id = str(uuid.uuid4())
-        if realm == "cn":
-            headers.update(device_report_headers(login_device_id, "MacBook Pro"))
+        # X-Device-Id / X-Device-Name bind a desktop presence session that must
+        # follow up with sessions/report + heartbeat. Sending them while
+        # session_heartbeat is disabled (the default) makes upstream revoke the
+        # fresh grant (12153) within minutes; raw auth/state capture omits them.
+        login_device_id = ""
+        try:
+            heartbeat_on = bool(pool_dir and wb_settings.session_heartbeat_config(
+                pool_dir).get("enabled"))
+        except Exception:
+            heartbeat_on = False
+        if realm == "cn" and heartbeat_on:
+            login_device_id = str(uuid.uuid4())
+            headers.update(device_report_headers(login_device_id))
         payload = http_json(url, data=b"{}", method="POST", headers=headers,
                             timeout=30, retries=3, log=self.log, proxy=proxy_url)
         data = payload.get("data") or {}
@@ -8458,7 +8605,7 @@ class AccountPool(object):
             if login_device_token:
                 headers["X-Device-Token"] = login_device_token
             try:
-                payload = http_json(url, method="GET", headers=headers, timeout=30, retries=2,
+                payload = http_json(url, method="GET", headers=headers, timeout=30, retries=1,
                                     proxy=proxy_url)
             except Exception as exc:
                 return {"status": "pending", "message": "poll error: %s" % exc}
@@ -8558,10 +8705,10 @@ class AccountPool(object):
                 if reserved_slot:
                     with self._lock:
                         self._release_enable_slot_locked(reserved_slot, uid)
+            with self._lock: self.logins.pop(state, None)
             if realm == "cn" and warmup_minutes <= 0 and not getattr(account, "account_banned", False):
                 try: account.checkin(trigger="account_add")
                 except Exception: pass
-            with self._lock: self.logins.pop(state, None)
             result = {"status": "ok", "account": account.public()}
             if login_device_token:
                 acct_data["deviceToken"] = login_device_token

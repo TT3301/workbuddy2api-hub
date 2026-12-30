@@ -1,3 +1,12 @@
+## v2.9.6
+
+- **慢速模式 + 临期账号优先（Python + Go + 面板 UI）**：新增 `slow_mode` 设置，支持按渠道（`cn` / `intl` / `codearts` / `raccoon`）锁定单健康账号、单连接、支持自定义单账号并发上限（`1–100`，默认 `1`），繁忙时排队等待不拉起第二个号（且不阻塞其他渠道）；仅在当前账号触发限流/冷却/额度耗尽/401/不可用时才顺延切换；可选 `prefer_expiring` 在首次选号/切号时优先挑积分最早到期的账号；新增 `tests/_test_slow_mode.py`、`tests/_test_slow_mode_ui.js` 与 Go `slow_mode_test.go`。
+- **代理槽定时健康探活与故障自动转移（#288）**：新增 `backend/wb_proxy_health.py`（已登记 `release/portable.txt`）与 `proxy_health` 设置，支持定时探活、连续失败达阈值标记为「异常」、按策略（`none` / `other_slot` / `other_slot_or_direct` / `direct`）自动转移并在恢复后自动切回原槽；新增 `POST /proxy/slots/health-check` 与面板探活条；新增 `tests/_test_proxy_health_failover.py`。
+- **OAuth 登录防 12153 与并发加固（整合 PR #289 + #290）**：未开启 `session_heartbeat` 时 `auth/state` 不再发送桌面设备在线头（`X-Device-Id` / `X-Channel-Device-Id` / `X-Device-Name`）；`poll_login` 换 token 显式 `retries=1`、入池后立即 `pop(state)`；目录模式缺 `default.txt` 时登录兜底借用 30 分钟内新鲜 `<uid>.txt`；前端 `pollLogin` 增加 60s 窗口去重与代际标记防竞态。
+- **路由调度中心（整合 PR #291）**：新增 `backend/wb_routing_order.py` 与 Go `realmFirst` 支持，支持全局与按 Key 自定义 `model_fallback` / `realm_fallback` 优先级顺序、只读试算 `POST /settings/routing/preview`、24h 统计与一级「路由调度」页面。
+- **设置页主题/布局一致与动态计数（整合 PR #292）**：统一传统与 `next` 布局 `data-cat` / `data-settings-group`，移除写死计数改为动态统计，补充 `CONTRIBUTING.md` 约束与 `tests/_test_settings_theme_parity.js`。
+- **测试**：全套 **431 个套件（321 Python + 110 JS）** 与 Go 4/4 包全量测试全部通过。
+
 ## v2.9.5
 
 - **原生 API 提取型动态代理槽**：新增纯标准库 `backend/wb_proxy_api.py`（已登记 `release/portable.txt`），代理槽可直接粘贴 91HTTP / JSON / 文本列表等提取链接并自动切换为「API 动态」模式；支持保存自动首提、一键「换 IP」、按 TTL 定时刷新（空闲未绑定槽位跳过自动刷新避免消耗额度）、HTTP 407 与连接异常异步轮换（15s 冷却）、失败退避并保留旧可用 IP、默认脱敏敏感参数与提取代理密码；Go 网关兼容 `api_*` 元数据且未提取前不回退直连；新增 `tests/_test_proxy_api_slots.py`、`tests/_test_proxy_api_ui.js` 与 Go `TestDiskAccountsApiDynamicProxySlot`。

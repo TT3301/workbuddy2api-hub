@@ -25,6 +25,7 @@ import time
 import wb_client_aliases
 import wb_model_fallback
 import wb_proxy_api
+import wb_routing_order
 import wb_time
 
 DEFAULT_PANEL_PASSWORD = "admin"
@@ -1018,6 +1019,11 @@ def set_api_keys(accounts_dir, keys, delete_ids=None):
         # source of truth and the list survives a restart.
         data.pop("api_key", None)
         data.pop("api_key_set", None)
+        # 删除 Key 时同步清掉 routing.key_orders 里的残留覆盖，避免 256 条上限被墓碑占满。
+        routing = data.get("routing")
+        if isinstance(routing, dict) and isinstance(routing.get("key_orders"), dict):
+            live_ids = {e.get("id") for e in cleaned if e.get("id") and not e.get("deleted_at")}
+            routing["key_orders"] = {k: v for k, v in routing["key_orders"].items() if k in live_ids}
         save(accounts_dir, data)
         return [e for e in cleaned if not e.get("deleted_at")]
 
@@ -3650,6 +3656,117 @@ def set_pool_separation_enabled(accounts_dir, enabled):
     return enabled
 
 
+SLOW_MODE_KEY = "slow_mode"
+SLOW_MODE_VALID_REALMS = ("cn", "intl", "codearts", "raccoon")
+SLOW_MODE_MAX_CONCURRENT_CAP = 100
+
+
+def slow_mode_config(accounts_dir):
+    """Return normalized per-channel Slow Mode config.
+
+    Shape:
+      {
+        "enabled": bool,
+        "realms": list[str],          # subset of SLOW_MODE_VALID_REALMS
+        "max_concurrent": int,        # 1..SLOW_MODE_MAX_CONCURRENT_CAP (default 1)
+        "single_connection": bool,    # enforce 1 upstream TCP/TLS conn per account
+        "prefer_expiring": bool,      # pick soonest-expiring credits account first
+      }
+    """
+    raw = load(accounts_dir).get(SLOW_MODE_KEY)
+    if not isinstance(raw, dict):
+        return {
+            "enabled": False,
+            "realms": [],
+            "max_concurrent": 1,
+            "single_connection": True,
+            "prefer_expiring": False,
+        }
+    enabled = raw.get("enabled") is True
+    realms = []
+    raw_realms = raw.get("realms")
+    if isinstance(raw_realms, list):
+        for item in raw_realms:
+            name = str(item or "").strip().lower()
+            if name in SLOW_MODE_VALID_REALMS and name not in realms:
+                realms.append(name)
+    raw_max = raw.get("max_concurrent")
+    max_concurrent = 1
+    if not isinstance(raw_max, bool) and raw_max is not None:
+        try:
+            parsed = int(raw_max)
+            max_concurrent = max(1, min(SLOW_MODE_MAX_CONCURRENT_CAP, parsed))
+        except (TypeError, ValueError):
+            max_concurrent = 1
+    single_connection = raw.get("single_connection", True) is not False
+    prefer_expiring = raw.get("prefer_expiring") is True
+    return {
+        "enabled": enabled,
+        "realms": realms,
+        "max_concurrent": max_concurrent,
+        "single_connection": single_connection,
+        "prefer_expiring": prefer_expiring,
+    }
+
+
+def slow_mode_for_realm(accounts_dir, realm):
+    """Return effective Slow Mode state for one channel realm."""
+    cfg = slow_mode_config(accounts_dir)
+    name = str(realm or "").strip().lower()
+    return {
+        "active": bool(cfg["enabled"] and name in cfg["realms"]),
+        "max_concurrent": cfg["max_concurrent"],
+        "single_connection": cfg["single_connection"],
+        "prefer_expiring": cfg["prefer_expiring"],
+    }
+
+
+def set_slow_mode(accounts_dir, raw):
+    """Validate and persist a Slow Mode config patch under the settings lock."""
+    if not isinstance(raw, dict):
+        raise ValueError("slow_mode must be an object")
+    unknown = set(raw) - {"enabled", "realms", "max_concurrent", "single_connection", "prefer_expiring"}
+    if unknown:
+        raise ValueError("unknown slow_mode field(s): %s" % ", ".join(sorted(unknown)))
+    with _lock:
+        current = slow_mode_config(accounts_dir)
+        if "enabled" in raw:
+            if not isinstance(raw["enabled"], bool):
+                raise ValueError("slow_mode.enabled must be true or false")
+            current["enabled"] = raw["enabled"]
+        if "realms" in raw:
+            raw_realms = raw["realms"]
+            if not isinstance(raw_realms, list):
+                raise ValueError("slow_mode.realms must be a list")
+            cleaned = []
+            for item in raw_realms:
+                if not isinstance(item, str):
+                    raise ValueError("slow_mode.realms entries must be strings")
+                name = item.strip().lower()
+                if name not in SLOW_MODE_VALID_REALMS:
+                    raise ValueError("unsupported slow_mode realm: %s" % name)
+                if name not in cleaned:
+                    cleaned.append(name)
+            current["realms"] = cleaned
+        if "max_concurrent" in raw:
+            val = raw["max_concurrent"]
+            if isinstance(val, bool) or not isinstance(val, int) or not (1 <= val <= SLOW_MODE_MAX_CONCURRENT_CAP):
+                raise ValueError("slow_mode.max_concurrent must be an integer between 1 and %d" % SLOW_MODE_MAX_CONCURRENT_CAP)
+            current["max_concurrent"] = val
+        if "single_connection" in raw:
+            if not isinstance(raw["single_connection"], bool):
+                raise ValueError("slow_mode.single_connection must be true or false")
+            current["single_connection"] = raw["single_connection"]
+        if "prefer_expiring" in raw:
+            if not isinstance(raw["prefer_expiring"], bool):
+                raise ValueError("slow_mode.prefer_expiring must be true or false")
+            current["prefer_expiring"] = raw["prefer_expiring"]
+        data = load(accounts_dir)
+        data[SLOW_MODE_KEY] = current
+        save(accounts_dir, data)
+        return dict(current)
+
+
 RESTRICTION_HOLD_SECONDS_KEY = "restriction_hold_seconds"
 DEFAULT_RESTRICTION_HOLD_SECONDS = 1800
 MAX_RESTRICTION_HOLD_SECONDS = 86400 * 7
@@ -5101,7 +5218,128 @@ def _clean_slot_entry(entry, fallback_id=None):
     }
     if raw_api_url:
         cleaned.update(_clean_slot_api_fields(entry, raw_api_url))
+    health_status = str(entry.get("health_status") or "").strip().lower()
+    if health_status in ("healthy", "unhealthy"):
+        cleaned["health_status"] = health_status
+    try:
+        health_fails = max(0, int(entry.get("health_fails") or 0))
+    except (TypeError, ValueError):
+        health_fails = 0
+    if health_fails > 0:
+        cleaned["health_fails"] = health_fails
+    try:
+        health_checked_at = max(0, int(entry.get("health_checked_at") or 0))
+    except (TypeError, ValueError):
+        health_checked_at = 0
+    if health_checked_at > 0:
+        cleaned["health_checked_at"] = health_checked_at
+    health_error = str(entry.get("health_error") or "").strip()[:200]
+    if health_error:
+        cleaned["health_error"] = health_error
     return cleaned
+
+
+PROXY_HEALTH_KEY = "proxy_health"
+PROXY_FAILOVER_POLICIES = ("none", "other_slot", "other_slot_or_direct", "direct")
+
+
+def proxy_health_config(accounts_dir):
+    """Normalized proxy slot health-check & failover config (default off)."""
+    raw = load(accounts_dir).get(PROXY_HEALTH_KEY)
+    if not isinstance(raw, dict):
+        return {
+            "enabled": False,
+            "interval_seconds": 120,
+            "fail_threshold": 2,
+            "probe_timeout_seconds": 5,
+            "failover_policy": "none",
+        }
+    enabled = raw.get("enabled") is True
+    def _clamp_int(val, default, lo, hi):
+        if isinstance(val, bool) or val is None:
+            return default
+        try:
+            return max(lo, min(hi, int(val)))
+        except (TypeError, ValueError):
+            return default
+    policy = str(raw.get("failover_policy") or "none").strip().lower()
+    if policy not in PROXY_FAILOVER_POLICIES:
+        policy = "none"
+    return {
+        "enabled": enabled,
+        "interval_seconds": _clamp_int(raw.get("interval_seconds"), 120, 30, 3600),
+        "fail_threshold": _clamp_int(raw.get("fail_threshold"), 2, 1, 10),
+        "probe_timeout_seconds": _clamp_int(raw.get("probe_timeout_seconds"), 5, 2, 30),
+        "failover_policy": policy,
+    }
+
+
+def set_proxy_health(accounts_dir, raw):
+    """Validate and persist proxy health-check & failover settings."""
+    if not isinstance(raw, dict):
+        raise ValueError("proxy_health must be an object")
+    allowed = {"enabled", "interval_seconds", "fail_threshold",
+               "probe_timeout_seconds", "failover_policy"}
+    unknown = set(raw) - allowed
+    if unknown:
+        raise ValueError("unknown proxy_health field(s): %s" % ", ".join(sorted(unknown)))
+    with _lock:
+        cur = proxy_health_config(accounts_dir)
+        if "enabled" in raw:
+            if not isinstance(raw["enabled"], bool):
+                raise ValueError("proxy_health.enabled must be true or false")
+            cur["enabled"] = raw["enabled"]
+        for key, lo, hi in (
+            ("interval_seconds", 30, 3600),
+            ("fail_threshold", 1, 10),
+            ("probe_timeout_seconds", 2, 30),
+        ):
+            if key in raw:
+                val = raw[key]
+                if isinstance(val, bool) or not isinstance(val, int) or not (lo <= val <= hi):
+                    raise ValueError("proxy_health.%s must be an integer from %d to %d" % (key, lo, hi))
+                cur[key] = val
+        if "failover_policy" in raw:
+            pol = str(raw["failover_policy"] or "").strip().lower()
+            if pol not in PROXY_FAILOVER_POLICIES:
+                raise ValueError("unsupported proxy_health.failover_policy: %s" % pol)
+            cur["failover_policy"] = pol
+        data = load(accounts_dir)
+        data[PROXY_HEALTH_KEY] = cur
+        save(accounts_dir, data)
+        return dict(cur)
+
+
+def resolve_effective_slot_proxy(slots, slot_id, uid, failover_policy="none",
+                                 fallback_legacy=""):
+    """Resolve runtime proxy URL for one account, honoring slot health & failover.
+
+    Returns ``(resolved_proxy_url, effective_slot_id)``.
+    """
+    enabled_slots = [s for s in (slots or ()) if s.get("enabled") and str(s.get("url") or "").strip()]
+    by_id = {s["id"]: s for s in enabled_slots}
+    slot = by_id.get(slot_id) if slot_id else None
+    if slot is None:
+        return (resolve_proxy_url(fallback_legacy, uid=uid) if fallback_legacy else "", "")
+    if str(slot.get("health_status") or "").strip().lower() != "unhealthy":
+        return (resolve_proxy_url(slot["url"], uid=uid), slot["id"])
+    policy = str(failover_policy or "none").strip().lower()
+    if policy == "none":
+        return (resolve_proxy_url(slot["url"], uid=uid), slot["id"])
+    if policy == "direct":
+        return ("", "")
+    healthy = [
+        s for s in enabled_slots
+        if s["id"] != slot["id"]
+        and str(s.get("health_status") or "").strip().lower() != "unhealthy"
+    ]
+    if healthy:
+        seed = int(hashlib.sha256(str(uid or "").encode("utf-8")).hexdigest()[:8], 16)
+        alt = healthy[seed % len(healthy)]
+        return (resolve_proxy_url(alt["url"], uid=uid), alt["id"])
+    if policy == "other_slot_or_direct":
+        return ("", "")
+    return (resolve_proxy_url(slot["url"], uid=uid), slot["id"])
 
 
 def _next_slot_id(existing):
@@ -5269,6 +5507,48 @@ def find_proxy_slot(accounts_dir, slot_id):
         if entry["id"] == slot_id:
             return entry
     return None
+
+
+# ------------------------------------------------------------------
+# 路由阶段顺序（动态加载；只改可调阶段的相对顺序）
+# ------------------------------------------------------------------
+ROUTING_KEY = "routing"
+
+
+def routing_config(accounts_dir):
+    """Return normalized `{order, key_orders}` for the routing control center."""
+    raw = load(accounts_dir).get(ROUTING_KEY)
+    return wb_routing_order.parse_settings_routing(raw)
+
+
+def validate_routing_patch(raw):
+    """Validate an incoming `routing` patch dict for `/settings/save`."""
+    return wb_routing_order.validate_patch(raw)
+
+
+def set_routing_config(accounts_dir, patch):
+    """Persist validated `routing` fields and return the normalized config."""
+    clean = validate_routing_patch(patch)
+    with _lock:
+        data = load(accounts_dir)
+        cur = routing_config(accounts_dir)
+        if "order" in clean:
+            cur["order"] = clean["order"]
+        if "key_orders" in clean:
+            cur["key_orders"] = clean["key_orders"]
+        data[ROUTING_KEY] = cur
+        save(accounts_dir, data)
+    return cur
+
+
+def routing_order(accounts_dir, key_id=None):
+    """Return the effective stage order for one request (global or per-key)."""
+    return wb_routing_order.order_for(routing_config(accounts_dir), key_id)
+
+
+def routing_status(accounts_dir):
+    """Validity of the stored routing config (surfaced in the panel)."""
+    return wb_routing_order.diagnose(load(accounts_dir).get(ROUTING_KEY))
 
 
 # ------------------------------------------------------------------

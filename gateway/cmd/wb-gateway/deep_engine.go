@@ -1096,6 +1096,10 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 	var providerErr *providerHTTPError
 	streaming, _ := body["stream"].(bool)
 	for {
+		var prevSlow map[string]string
+		if p.SlowMode.Enabled {
+			prevSlow = d.pool.SlowActiveSnapshot()
+		}
 		var code int
 		lease, code, err = d.pool.AcquireLive(r.Context(), load, quota)
 		if err != nil {
@@ -1151,6 +1155,9 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		blocked = false
 		localMediaMessage = ""
 		a := lease.Account
+		if prev := prevSlow[strings.ToLower(strings.TrimSpace(a.Realm))]; prev != "" && prev != a.UID && p.SlowMode.Active(a.Realm) {
+			g.dropAccountIdle(prev)
+		}
 		if chat && a.Guard != nil && a.Guard.Precheck && a.Guard.Cost == 0 && a.Guard.Applies(input.Model, false) {
 			notifyMissingRate()
 		}
@@ -1574,6 +1581,23 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 			}
 		}
 		if chat && !provider && status == 429 && p.ModelFallback.Enabled && written.status == 0 && len(usage) == 0 && r.Context().Err() == nil {
+			// Realm-first routing order: try the remaining exits with the current
+			// model before hopping along the 6004 model chain. Mirrors Python
+			// wb_realm_fallback._open_realm_first.
+			if key, ok := dispatch.RouteKey(cfg, secret); p.realmFirst(func() string {
+				if ok {
+					return key.ID
+				}
+				return ""
+			}()) && candidateIndex+1 < len(candidates) {
+				candidateIndex++
+				last = lease
+				lease.Release(status)
+				attempted = false
+				d.persistCooldown()
+				lease = nil
+				continue
+			}
 			if fallbackModels == nil {
 				triedModels[strings.ToLower(initialModel)] = true
 				for _, cand := range resolveModelFallbackCandidates(p, a.Realm, initialModel, cfg.Accounts) {

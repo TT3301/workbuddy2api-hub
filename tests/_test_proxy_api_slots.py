@@ -242,6 +242,13 @@ class ProxyApiRefresherAndRoutesTests(unittest.TestCase):
                 # trigger_slot_refresh cooldown
                 self.assertTrue(refresher.trigger_slot_refresh("slot-1", reason="proxy_error"))
                 self.assertFalse(refresher.trigger_slot_refresh("slot-1", reason="proxy_error"))
+                # Wait for the background refresh thread before TemporaryDirectory cleanup.
+                deadline = time.time() + 2.0
+                while time.time() < deadline:
+                    with refresher._locks_guard:
+                        if not refresher._inflight:
+                            break
+                    time.sleep(0.02)
         finally:
             srv.shutdown()
             srv.server_close()
