@@ -287,6 +287,19 @@ def cn_legacy_279_enabled(accounts_dir=None, realm="cn", product="workbuddy"):
     )
 
 
+def cn_session_heartbeat_skipped(accounts_dir=None, realm="cn", product="workbuddy"):
+    """True when CN outbound profile does not use desktop SessionPresenceService.
+
+    Linux 5.11.8 and v2.7.9 classic (5.11.3 / CLI 2.168.2) do not use
+    /v2/plugin/auth/sessions/report or /heartbeat; skip them even if
+    session_heartbeat.enabled is turned on globally.
+    """
+    return (
+        cn_linux_client_enabled(accounts_dir, realm, product)
+        or cn_legacy_279_enabled(accounts_dir, realm, product)
+    )
+
+
 def desktop_version(realm, accounts_dir=None):
     if realm == "cn" and "desktop_cn" not in _VERSION_OVERRIDES:
         if cn_linux_client_enabled(accounts_dir, realm):

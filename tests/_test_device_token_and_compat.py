@@ -1598,6 +1598,87 @@ class TestLocalDeviceTokenFeeder(unittest.TestCase):
             pol_src = fh.read()
         self.assertIn("allow_unlisted_chat=True", pol_src)
 
+    def test_cn_linux_and_legacy_279_skip_session_heartbeat_and_login_presence(self):
+        import time
+        import wb_identity
+        import wb_scheduler
+
+        # Helper matrix across platform profiles, realms, and products.
+        for plat, expected_desktop, expected_cli in (
+            ("", False, False),
+            ("linux", True, False),
+            ("legacy_279", True, True),
+        ):
+            wb_settings.set_upstream_config(self.directory, {"client_platform": plat})
+            self.assertEqual(
+                wb_identity.cn_session_heartbeat_skipped(self.directory, "cn", "workbuddy"),
+                expected_desktop,
+                msg=f"plat={plat} cn desktop",
+            )
+            self.assertEqual(
+                wb_identity.cn_session_heartbeat_skipped(self.directory, "cn", "cli"),
+                expected_cli,
+                msg=f"plat={plat} cn cli",
+            )
+            self.assertFalse(
+                wb_identity.cn_session_heartbeat_skipped(self.directory, "cn", "vscode")
+            )
+            self.assertFalse(
+                wb_identity.cn_session_heartbeat_skipped(self.directory, "intl", "workbuddy")
+            )
+
+        # Turn session_heartbeat ON globally; linux & legacy_279 must still skip.
+        wb_settings.set_session_heartbeat_config(
+            self.directory, {"enabled": True, "interval_seconds": 60, "cn_only": True}
+        )
+        acct_path = os.path.join(self.directory, "u-skip.json")
+        acct = wb_accounts.Account({
+            "uid": "u-skip", "realm": "cn", "product": "workbuddy",
+            "accessToken": "tok-skip", "refreshToken": "ref-skip",
+        }, path=acct_path)
+        acct.enabled = True
+        acct.token_expired = False
+        acct.next_heartbeat_at = 0.0
+
+        pool = wb_accounts.AccountPool(self.directory, log=lambda _m: None)
+        pool.accounts = [acct]
+        sched = wb_scheduler.Scheduler(pool)
+
+        for plat in ("linux", "legacy_279"):
+            wb_settings.set_upstream_config(self.directory, {"client_platform": plat})
+            with mock.patch.object(wb_accounts, "http_json", side_effect=AssertionError("must not call HTTP")):
+                res = acct.send_session_heartbeat(probe=True)
+                self.assertTrue(res["ok"])
+                self.assertTrue(res["skipped"])
+                self.assertEqual(res["state"], "unsupported")
+                self.assertFalse(acct.heartbeat_stopped)
+                self.assertFalse(acct.refresh_revoked)
+                self.assertEqual(sched._run_session_heartbeats(time.time()), 0)
+
+            seen_headers = {}
+
+            def fake_http(url, data=None, method="GET", headers=None, **kwargs):
+                seen_headers.update(headers or {})
+                return {"data": {"state": "st-1", "authUrl": "https://example.test/auth"}}
+
+            with mock.patch.object(wb_accounts, "http_json", side_effect=fake_http):
+                pool._start_login("cn", "workbuddy", "", "", False)
+            self.assertNotIn("X-Device-Id", seen_headers, msg=f"plat={plat} leaked X-Device-Id")
+            self.assertNotIn("X-Device-Name", seen_headers, msg=f"plat={plat} leaked X-Device-Name")
+
+        # CN CLI under legacy_279 is also skipped by scheduler.
+        acct_cli = wb_accounts.Account({
+            "uid": "u-cli-skip", "realm": "cn", "product": "cli",
+            "accessToken": "tok-cli", "refreshToken": "ref-cli",
+        }, path=os.path.join(self.directory, "u-cli-skip.json"))
+        acct_cli.enabled = True
+        acct_cli.token_expired = False
+        acct_cli.next_heartbeat_at = 0.0
+        pool.accounts = [acct_cli]
+        wb_settings.set_upstream_config(self.directory, {"client_platform": "legacy_279"})
+        with mock.patch.object(wb_accounts, "http_json", side_effect=AssertionError("must not call HTTP")):
+            self.assertEqual(sched._run_session_heartbeats(time.time()), 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

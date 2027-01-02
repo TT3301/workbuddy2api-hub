@@ -2946,6 +2946,22 @@ class Account(object):
                 "detail": self.last_probe_detail,
                 "lifecycle": self.session_lifecycle_snapshot(),
             }
+        accounts_dir = os.path.dirname(self.path) if self.path else ""
+        if wb_identity.cn_session_heartbeat_skipped(accounts_dir, self.realm, self.product):
+            mode_label = (
+                "Linux 5.11.8"
+                if wb_identity.cn_linux_client_enabled(accounts_dir, self.realm, self.product)
+                else "v2.7.9 经典画像"
+            )
+            self.last_probe_at = now
+            self.last_probe_detail = "当前 CN 平台画像（%s）不使用桌面端会话心跳，已跳过" % mode_label
+            return {
+                "uid": self.uid, "ok": True, "skipped": True, "state": "unsupported",
+                "http_status": 0, "reported": False, "next_heartbeat_seconds": 0,
+                "last_heartbeat_at": int(self.last_heartbeat_at) if self.last_heartbeat_at > 0 else 0,
+                "next_heartbeat_at": 0, "detail": self.last_probe_detail,
+                "lifecycle": self.session_lifecycle_snapshot(),
+            }
         if not self.access_token or self.refresh_revoked:
             self.heartbeat_stopped = True
             self.session_state = "revoked"
@@ -8763,7 +8779,9 @@ class AccountPool(object):
             except Exception:
                 heartbeat_on = False
             login_device_id = ""
-            if realm == "cn" and heartbeat_on:
+            cn_skip_hb = wb_identity.cn_session_heartbeat_skipped(
+                pool_dir, realm, clean_product or "workbuddy")
+            if realm == "cn" and heartbeat_on and not cn_skip_hb:
                 login_device_id = str(uuid.uuid4())
                 headers.update(device_report_headers(login_device_id))
             payload = http_json(
@@ -8929,7 +8947,7 @@ class AccountPool(object):
                 pool_dir).get("enabled"))
         except Exception:
             heartbeat_on = False
-        if realm == "cn" and heartbeat_on and not cn_legacy:
+        if realm == "cn" and heartbeat_on and not cn_legacy and not cn_linux:
             login_device_id = str(uuid.uuid4())
             headers.update(device_report_headers(login_device_id))
         payload = http_json(url, data=b"{}", method="POST", headers=headers,
