@@ -1342,6 +1342,59 @@ class TestLocalDeviceTokenFeeder(unittest.TestCase):
         self.assertEqual(det["runtime_path"], os.path.join(v5132_dir, "WorkBuddy-app.exe"))
         self.assertTrue(det["use_electron_node"])
 
+    def test_detect_local_sdk_macos_workbuddy_code_app(self):
+        import plistlib
+        import wb_device_token_feeder as feeder_mod
+
+        apps_dir = os.path.join(self.directory, "Applications")
+        app_dir = os.path.join(apps_dir, "WorkBuddy Code CN.app")
+        shield_dir = os.path.join(
+            app_dir, "Contents", "Resources", "app", "extensions", "genie", "out",
+            "extension", "native", "turing-shield",
+        )
+        os.makedirs(os.path.join(shield_dir, "lib"), exist_ok=True)
+        with open(os.path.join(shield_dir, "lib", "index.js"), "w", encoding="utf-8") as fh:
+            fh.write("module.exports = {};\n")
+        macos_dir = os.path.join(app_dir, "Contents", "MacOS")
+        os.makedirs(macos_dir, exist_ok=True)
+        electron_bin = os.path.join(macos_dir, "Electron")
+        with open(electron_bin, "wb") as fh:
+            fh.write(b"electron")
+        with open(os.path.join(app_dir, "Contents", "Info.plist"), "wb") as fh:
+            plistlib.dump({"CFBundleShortVersionString": "5.1.2"}, fh)
+
+        fake_script = os.path.join(self.directory, "generate.cjs")
+        with open(fake_script, "w", encoding="utf-8") as fh:
+            fh.write("// stub\n")
+        env = {"WB_DARWIN_APPS_DIR": apps_dir}
+
+        # Prefers system node on macOS (avoids Dock bounce).
+        det_node = feeder_mod.detect_local_sdk(
+            env=env,
+            platform_name="darwin",
+            which_fn=lambda n: "/usr/local/bin/node" if n == "node" else "",
+            script_override=fake_script,
+        )
+        self.assertTrue(det_node["supported"])
+        self.assertTrue(det_node["found"])
+        self.assertEqual(det_node["app_version"], "5.1.2")
+        self.assertEqual(det_node["sdk_dir"], shield_dir)
+        self.assertEqual(det_node["runtime_path"], "/usr/local/bin/node")
+        self.assertEqual(det_node["runtime_kind"], "node")
+        self.assertFalse(det_node["use_electron_node"])
+
+        # Falls back to bundle Contents/MacOS/Electron when system node is missing.
+        det_elec = feeder_mod.detect_local_sdk(
+            env=env,
+            platform_name="darwin",
+            which_fn=lambda _n: "",
+            script_override=fake_script,
+        )
+        self.assertTrue(det_elec["found"])
+        self.assertEqual(det_elec["runtime_path"], electron_bin)
+        self.assertEqual(det_elec["runtime_kind"], "electron")
+        self.assertTrue(det_elec["use_electron_node"])
+
     def test_refresh_once_writes_shared_state_and_sanitizes_errors(self):
         import types
         import wb_device_token_feeder as feeder_mod
@@ -1544,6 +1597,87 @@ class TestLocalDeviceTokenFeeder(unittest.TestCase):
         with open(os.path.join(os.path.dirname(wb_gateway_policy.__file__), "wb_gateway_policy.py"), encoding="utf-8") as fh:
             pol_src = fh.read()
         self.assertIn("allow_unlisted_chat=True", pol_src)
+
+    def test_cn_linux_and_legacy_279_skip_session_heartbeat_and_login_presence(self):
+        import time
+        import wb_identity
+        import wb_scheduler
+
+        # Helper matrix across platform profiles, realms, and products.
+        for plat, expected_desktop, expected_cli in (
+            ("", False, False),
+            ("linux", True, False),
+            ("legacy_279", True, True),
+        ):
+            wb_settings.set_upstream_config(self.directory, {"client_platform": plat})
+            self.assertEqual(
+                wb_identity.cn_session_heartbeat_skipped(self.directory, "cn", "workbuddy"),
+                expected_desktop,
+                msg=f"plat={plat} cn desktop",
+            )
+            self.assertEqual(
+                wb_identity.cn_session_heartbeat_skipped(self.directory, "cn", "cli"),
+                expected_cli,
+                msg=f"plat={plat} cn cli",
+            )
+            self.assertFalse(
+                wb_identity.cn_session_heartbeat_skipped(self.directory, "cn", "vscode")
+            )
+            self.assertFalse(
+                wb_identity.cn_session_heartbeat_skipped(self.directory, "intl", "workbuddy")
+            )
+
+        # Turn session_heartbeat ON globally; linux & legacy_279 must still skip.
+        wb_settings.set_session_heartbeat_config(
+            self.directory, {"enabled": True, "interval_seconds": 60, "cn_only": True}
+        )
+        acct_path = os.path.join(self.directory, "u-skip.json")
+        acct = wb_accounts.Account({
+            "uid": "u-skip", "realm": "cn", "product": "workbuddy",
+            "accessToken": "tok-skip", "refreshToken": "ref-skip",
+        }, path=acct_path)
+        acct.enabled = True
+        acct.token_expired = False
+        acct.next_heartbeat_at = 0.0
+
+        pool = wb_accounts.AccountPool(self.directory, log=lambda _m: None)
+        pool.accounts = [acct]
+        sched = wb_scheduler.Scheduler(pool)
+
+        for plat in ("linux", "legacy_279"):
+            wb_settings.set_upstream_config(self.directory, {"client_platform": plat})
+            with mock.patch.object(wb_accounts, "http_json", side_effect=AssertionError("must not call HTTP")):
+                res = acct.send_session_heartbeat(probe=True)
+                self.assertTrue(res["ok"])
+                self.assertTrue(res["skipped"])
+                self.assertEqual(res["state"], "unsupported")
+                self.assertFalse(acct.heartbeat_stopped)
+                self.assertFalse(acct.refresh_revoked)
+                self.assertEqual(sched._run_session_heartbeats(time.time()), 0)
+
+            seen_headers = {}
+
+            def fake_http(url, data=None, method="GET", headers=None, **kwargs):
+                seen_headers.update(headers or {})
+                return {"data": {"state": "st-1", "authUrl": "https://example.test/auth"}}
+
+            with mock.patch.object(wb_accounts, "http_json", side_effect=fake_http):
+                pool._start_login("cn", "workbuddy", "", "", False)
+            self.assertNotIn("X-Device-Id", seen_headers, msg=f"plat={plat} leaked X-Device-Id")
+            self.assertNotIn("X-Device-Name", seen_headers, msg=f"plat={plat} leaked X-Device-Name")
+
+        # CN CLI under legacy_279 is also skipped by scheduler.
+        acct_cli = wb_accounts.Account({
+            "uid": "u-cli-skip", "realm": "cn", "product": "cli",
+            "accessToken": "tok-cli", "refreshToken": "ref-cli",
+        }, path=os.path.join(self.directory, "u-cli-skip.json"))
+        acct_cli.enabled = True
+        acct_cli.token_expired = False
+        acct_cli.next_heartbeat_at = 0.0
+        pool.accounts = [acct_cli]
+        wb_settings.set_upstream_config(self.directory, {"client_platform": "legacy_279"})
+        with mock.patch.object(wb_accounts, "http_json", side_effect=AssertionError("must not call HTTP")):
+            self.assertEqual(sched._run_session_heartbeats(time.time()), 0)
 
 
 if __name__ == "__main__":

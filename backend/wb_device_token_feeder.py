@@ -1,8 +1,9 @@
-"""Optional Windows local official turing-sdk auto-feeder (default OFF).
+"""Optional Windows / macOS local official turing-sdk auto-feeder (default OFF).
 
-Scans the user's locally installed official WorkBuddy desktop client for
-``native/turing-sdk`` and runs this repository's standalone
-``scripts/device-token/generate.cjs`` inside a short-lived child process.
+Scans the user's locally installed official WorkBuddy desktop client (or
+macOS ``WorkBuddy Code CN.app``) for ``native/turing-sdk`` / ``native/turing-shield``
+and runs this repository's standalone ``scripts/device-token/generate.cjs``
+inside a short-lived child process.
 Generated tokens are written atomically to the dual-engine shared
 ``.wb-device-tokens.state`` store (5s hot-read by both Python and Go kernels).
 
@@ -91,14 +92,128 @@ def _has_sdk_entry(sdk_path):
     return any(os.path.isfile(os.path.join(sdk_path, rel)) for rel in _SDK_ENTRIES)
 
 
-def _find_runtime_for_sdk(sdk_path, which_fn=shutil.which):
+_PLIST_KEY_RE = {
+    "CFBundleShortVersionString": re.compile(
+        r"<key>\s*CFBundleShortVersionString\s*</key>\s*<string>\s*([^<]+?)\s*</string>"
+    ),
+    "CFBundleVersion": re.compile(
+        r"<key>\s*CFBundleVersion\s*</key>\s*<string>\s*([^<]+?)\s*</string>"
+    ),
+}
+
+
+def _read_macos_bundle_version(app_dir):
+    """Read CFBundleShortVersionString / CFBundleVersion from Contents/Info.plist."""
+    plist_path = os.path.join(app_dir, "Contents", "Info.plist")
+    if not os.path.isfile(plist_path):
+        return ""
+    try:
+        with open(plist_path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read(65536)
+        for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+            match = _PLIST_KEY_RE[key].search(text)
+            if match:
+                return match.group(1).strip()
+    except Exception:
+        return ""
+    return ""
+
+
+def _candidate_apps_darwin(env):
+    """Scan macOS Applications folders for WorkBuddy*.app bundles."""
+    apps_dir_override = str(env.get("WB_DARWIN_APPS_DIR") or "").strip()
+    if apps_dir_override:
+        search_dirs = [apps_dir_override]
+    else:
+        search_dirs = ["/Applications"]
+        home = str(env.get("HOME") or "").strip()
+        if home:
+            search_dirs.append(os.path.join(home, "Applications"))
+    found = []
+    seen = set()
+    for base in search_dirs:
+        if not base or not os.path.isdir(base):
+            continue
+        try:
+            entries = sorted(os.listdir(base))
+        except OSError:
+            continue
+        for name in entries:
+            low = name.lower()
+            if not (low.startswith("workbuddy") and low.endswith(".app")):
+                continue
+            app_dir = os.path.join(base, name)
+            if not os.path.isdir(app_dir):
+                continue
+            key = os.path.normcase(os.path.abspath(app_dir))
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(app_dir)
+    return found
+
+
+def _gather_sdk_candidates_darwin(app_dirs):
+    """Return list of (sdk_dir, app_version, sdk_kind) tuples from macOS .app bundles."""
+    rels = (
+        (os.path.join("Contents", "Resources", "app.asar.unpacked", "native", "turing-sdk"), "turing-sdk"),
+        (os.path.join("Contents", "Resources", "app", "extensions", "genie", "out", "extension", "native", "turing-shield"), "turing-shield"),
+        (os.path.join("Contents", "Resources", "app.asar.unpacked", "native", "turing-shield"), "turing-shield"),
+    )
+    found = []
+    seen = set()
+    for app_dir in app_dirs:
+        app_ver = _read_macos_bundle_version(app_dir)
+        for rel, sdk_kind in rels:
+            sdk_dir = os.path.join(app_dir, rel)
+            if not _has_sdk_entry(sdk_dir):
+                continue
+            key = os.path.normcase(os.path.abspath(sdk_dir))
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append((sdk_dir, app_ver, sdk_kind))
+    return found
+
+
+def _find_runtime_for_sdk(sdk_path, which_fn=shutil.which, platform_name=None):
     """Find matching Electron Node runtime (never outer Squirrel launcher) or PATH node.
+
+    On macOS, prefer system ``node`` first (avoids Dock bounce and runs N-API
+    ``.node`` prebuilds cleanly) and fall back to ``Contents/MacOS/Electron``
+    or the bundle executable with ``ELECTRON_RUN_AS_NODE=1``.
 
     Returns (runtime_path, use_electron_node, runtime_kind).
     """
+    plat = sys.platform if platform_name is None else platform_name
     cur = os.path.abspath(sdk_path)
     if os.path.isfile(cur):
         cur = os.path.dirname(cur)
+
+    is_darwin_bundle = plat == "darwin" or (
+        ".app" + os.sep + "Contents" in cur
+        or ".app/Contents" in cur
+    )
+    if is_darwin_bundle:
+        node_bin = which_fn("node") if which_fn else ""
+        if node_bin:
+            return node_bin, False, "node"
+        probe = cur
+        for _ in range(12):
+            if probe.lower().endswith(".app") and os.path.isdir(os.path.join(probe, "Contents", "MacOS")):
+                macos_dir = os.path.join(probe, "Contents", "MacOS")
+                stem = os.path.basename(probe)[:-4]
+                for exe_name in ("Electron", stem, "WorkBuddy", "WorkBuddy Code CN"):
+                    cand = os.path.join(macos_dir, exe_name)
+                    if os.path.isfile(cand):
+                        return cand, True, "electron"
+                break
+            parent = os.path.dirname(probe)
+            if parent == probe:
+                break
+            probe = parent
+        return "", False, "none"
+
     for _ in range(8):
         resources = os.path.join(cur, "resources")
         if os.path.isdir(resources):
@@ -184,7 +299,7 @@ def detect_local_sdk(sdk_override="", client="workbuddy", env=None, platform_nam
     override = str(sdk_override or "").strip()
     script = script_path() if script_override is None else str(script_override or "")
     base = {
-        "supported": (plat == "win32") or bool(override),
+        "supported": (plat in ("win32", "darwin")) or bool(override),
         "found": False,
         "sdk_dir": "",
         "runtime_path": "",
@@ -202,7 +317,9 @@ def detect_local_sdk(sdk_override="", client="workbuddy", env=None, platform_nam
             base["reason"] = "指定的 SDK 目录不存在或缺少入口文件（index.cjs / turing_sdk.node）"
             return base
         variant = _read_sdk_variant(override)
-        rt_path, use_electron, rt_kind = _find_runtime_for_sdk(override, which_fn=which_fn)
+        rt_path, use_electron, rt_kind = _find_runtime_for_sdk(
+            override, which_fn=which_fn, platform_name=plat
+        )
         base.update({
             "sdk_dir": override,
             "variant": variant,
@@ -219,55 +336,103 @@ def detect_local_sdk(sdk_override="", client="workbuddy", env=None, platform_nam
         base["found"] = True
         return base
 
-    if plat != "win32":
+    if plat not in ("win32", "darwin"):
         base["supported"] = False
-        base["reason"] = "仅支持 Windows 本机自动探测；Linux / Docker 请使用外部脚本或 Wine 伴生容器"
+        base["reason"] = "仅支持 Windows / macOS 本机自动探测；Linux / Docker 请使用外部脚本或 Wine 伴生容器"
         return base
 
-    roots = _candidate_roots(env)
-    candidates = _gather_sdk_candidates(roots)
-    if not candidates:
-        base["reason"] = "未检测到本机官方 WorkBuddy native/turing-sdk（可手动指定目录）"
-        return base
+    if plat == "darwin":
+        app_dirs = _candidate_apps_darwin(env)
+        raw_candidates = _gather_sdk_candidates_darwin(app_dirs)
+        if not raw_candidates:
+            base["reason"] = "未检测到本机 /Applications 下的 WorkBuddy*.app Turing SDK（可手动指定目录）"
+            return base
+        enriched = []
+        for sdk_dir, app_ver, sdk_kind in raw_candidates:
+            variant = _read_sdk_variant(sdk_dir)
+            rt_path, use_electron, rt_kind = _find_runtime_for_sdk(
+                sdk_dir, which_fn=which_fn, platform_name="darwin"
+            )
+            enriched.append({
+                "sdk_dir": sdk_dir,
+                "app_version": app_ver,
+                "sdk_kind": sdk_kind,
+                "variant": variant,
+                "runtime_path": rt_path,
+                "use_electron_node": use_electron,
+                "runtime_kind": rt_kind,
+            })
+        domestic_or_plain = [c for c in enriched if c["variant"] != "overseas"]
+        if not domestic_or_plain and client == "workbuddy":
+            only = enriched[0]
+            base.update({
+                "sdk_dir": only["sdk_dir"],
+                "app_version": only["app_version"],
+                "variant": only["variant"],
+                "runtime_path": only["runtime_path"],
+                "runtime_kind": only["runtime_kind"],
+                "use_electron_node": only["use_electron_node"],
+                "reason": "仅检测到国际版（overseas）SDK，国内版渠道不能混用；请安装国内版 WorkBuddy 或手动指定国内版 SDK 目录",
+            })
+            return base
+        pool = domestic_or_plain or enriched
+        pool.sort(
+            key=lambda c: (
+                1 if c["variant"] == "domestic" else 0,
+                1 if c["sdk_kind"] == "turing-sdk" else 0,
+                1 if c["runtime_path"] else 0,
+                _version_tuple(c["app_version"]),
+            ),
+            reverse=True,
+        )
+        best = pool[0]
+    else:
+        roots = _candidate_roots(env)
+        candidates = _gather_sdk_candidates(roots)
+        if not candidates:
+            base["reason"] = "未检测到本机官方 WorkBuddy native/turing-sdk（可手动指定目录）"
+            return base
 
-    enriched = []
-    for sdk_dir, app_ver in candidates:
-        variant = _read_sdk_variant(sdk_dir)
-        rt_path, use_electron, rt_kind = _find_runtime_for_sdk(sdk_dir, which_fn=which_fn)
-        enriched.append({
-            "sdk_dir": sdk_dir,
-            "app_version": app_ver,
-            "variant": variant,
-            "runtime_path": rt_path,
-            "use_electron_node": use_electron,
-            "runtime_kind": rt_kind,
-        })
+        enriched = []
+        for sdk_dir, app_ver in candidates:
+            variant = _read_sdk_variant(sdk_dir)
+            rt_path, use_electron, rt_kind = _find_runtime_for_sdk(
+                sdk_dir, which_fn=which_fn, platform_name="win32"
+            )
+            enriched.append({
+                "sdk_dir": sdk_dir,
+                "app_version": app_ver,
+                "variant": variant,
+                "runtime_path": rt_path,
+                "use_electron_node": use_electron,
+                "runtime_kind": rt_kind,
+            })
 
-    # Prefer domestic/unmarked over overseas for CN WorkBuddy feeding.
-    domestic_or_plain = [c for c in enriched if c["variant"] != "overseas"]
-    if not domestic_or_plain and client == "workbuddy":
-        only = enriched[0]
-        base.update({
-            "sdk_dir": only["sdk_dir"],
-            "app_version": only["app_version"],
-            "variant": only["variant"],
-            "runtime_path": only["runtime_path"],
-            "runtime_kind": only["runtime_kind"],
-            "use_electron_node": only["use_electron_node"],
-            "reason": "仅检测到国际版（overseas）SDK，国内版渠道不能混用；请安装国内版 WorkBuddy 或手动指定国内版 SDK 目录",
-        })
-        return base
+        # Prefer domestic/unmarked over overseas for CN WorkBuddy feeding.
+        domestic_or_plain = [c for c in enriched if c["variant"] != "overseas"]
+        if not domestic_or_plain and client == "workbuddy":
+            only = enriched[0]
+            base.update({
+                "sdk_dir": only["sdk_dir"],
+                "app_version": only["app_version"],
+                "variant": only["variant"],
+                "runtime_path": only["runtime_path"],
+                "runtime_kind": only["runtime_kind"],
+                "use_electron_node": only["use_electron_node"],
+                "reason": "仅检测到国际版（overseas）SDK，国内版渠道不能混用；请安装国内版 WorkBuddy 或手动指定国内版 SDK 目录",
+            })
+            return base
 
-    pool = domestic_or_plain or enriched
-    pool.sort(
-        key=lambda c: (
-            1 if c["variant"] == "domestic" else 0,
-            1 if c["use_electron_node"] else 0,
-            _version_tuple(c["app_version"]),
-        ),
-        reverse=True,
-    )
-    best = pool[0]
+        pool = domestic_or_plain or enriched
+        pool.sort(
+            key=lambda c: (
+                1 if c["variant"] == "domestic" else 0,
+                1 if c["use_electron_node"] else 0,
+                _version_tuple(c["app_version"]),
+            ),
+            reverse=True,
+        )
+        best = pool[0]
     base.update({
         "sdk_dir": best["sdk_dir"],
         "app_version": best["app_version"],

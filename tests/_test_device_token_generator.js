@@ -279,6 +279,32 @@ async function main() {
     fs.writeFileSync(vsLib, '');
     assert(mod.sdkCandidates(vsShield).includes(vsLib));
     assert(mod.sdkCandidates(vsRoot).includes(vsLib));
+
+    const macShield = path.join(tmp, 'mac-shield');
+    const macArm = path.join(macShield, 'prebuilds', 'darwin-arm64', '@tencent+turing-shield-sdk.node');
+    fs.mkdirSync(path.dirname(macArm), { recursive: true });
+    fs.writeFileSync(macArm, '');
+    assert(mod.sdkCandidates(macShield).includes(macArm));
+  });
+
+  check('workbuddy client auto-dispatches shield-only SDK (macOS WorkBuddy Code CN.app)', () => {
+    const out = path.join(tmp, 'out-mac-shield.txt');
+    const cap = path.join(tmp, 'cap-mac-shield.json');
+    const fetchCap = path.join(tmp, 'fetch-mac-shield.json');
+    const token = 'v3:FAKE_MAC_SHIELD_TOKEN';
+    const res = runSync(['--client', 'workbuddy', '--sdk', shieldDir, '--out', out], {
+      CAPTURE: cap, FETCH_CAPTURE: fetchCap, RETURN_TOKEN: token,
+    });
+    assert.strictEqual(res.status, 0, res.stderr);
+    const captured = JSON.parse(fs.readFileSync(cap, 'utf8'));
+    assert.deepStrictEqual(captured, {
+      channelId: 109144,
+      productName: 'WorkBuddy',
+      productVersion: '5.13.2',
+      enableKeyChainStorage: false,
+    });
+    assert.strictEqual(fs.readFileSync(out, 'utf8').trim(), token);
+    assert(!res.stdout.includes(token));
   });
 
   await (async () => {

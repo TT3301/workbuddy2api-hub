@@ -840,7 +840,7 @@ class RemainingUsageTests(unittest.TestCase):
             def apply_daily_credit_limit(self, limits, credits, free_models):
                 calls.append(("credit", dict(limits), credits)); return dict(limits)
 
-            def apply_model_daily_token_limit(self, limits, per_model):
+            def apply_model_daily_token_limit(self, limits, per_model, overrides=None):
                 calls.append(("model", dict(limits), per_model)); return dict(limits)
 
         stats_calls = {"n": 0}

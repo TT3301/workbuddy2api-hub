@@ -49,12 +49,12 @@
 
 仓库附带了无外部依赖的纯 Node 脚本 `scripts/device-token/generate.cjs`，可调用你本机已安装官方客户端里的 `native/turing-sdk`，支持 **`--out` 原子写文件** 和 **`--push` 直接推送 HTTP API**（可同时使用），且日志只输出长度、绝不打印令牌正文。
 
-### 方案 0（最省心）：Windows 本机一键开启内置自动供给器（默认关闭）
+### 方案 0（最省心）：本机一键开启内置自动供给器（Windows / macOS，默认关闭）
 
-如果你在装有官方 WorkBuddy 桌面端的 **Windows 本机**运行网关（便携版 / 源码 / Go 内核均可），无需手动配置计划任务或填路径：
+如果你在装有官方 WorkBuddy 桌面端的 **Windows / macOS 本机**运行网关（便携版 / 源码 / Go 内核均可），无需手动配置计划任务或填路径：
 
-1. 打开看板 **「设置 → 网络 → 设备 Token 文件 → Windows 本机自动供给器」**；
-2. 点击 **「检测本机 SDK」**（优先匹配国内版 `domestic` 变体及同目录 Electron Node `WorkBuddy-app.exe`，避免误调外层启动器）；
+1. 打开看板 **「设置 → 网络 → 设备 Token 文件 → 本机自动供给器（Windows / macOS）」**；
+2. 点击 **「检测本机 SDK」**（Windows 优先匹配国内版 `domestic` 变体及同目录 Electron Node `WorkBuddy-app.exe`；macOS 自动扫描 `/Applications` 及 `~/Applications` 下的 `WorkBuddy*.app`，优先使用系统 `node` 避免弹窗）；
 3. 点一次 **「立即刷新」** 验证脱敏状态变为已就绪；
 4. 勾选 **「启用自动供给」** 并点 **「保存供给器」**（默认每 240 秒在隔离子进程刷新一次，令牌 TTL 900 秒，写入双内核共享的 `0600` `.wb-device-tokens.state`，Python / Go 5 秒热读，绝不回显或打印明文）。
 
@@ -75,6 +75,21 @@ $env:ELECTRON_RUN_AS_NODE = "1"
 ```
 
 按号隔离推送时加上 `--uid <账号UID>`。用「任务计划程序」每 **3–4 分钟**执行一次。
+
+### 方案 A2：macOS 宿主机（手动脚本 / `launchd` + 目录模式）
+
+macOS 版官方 `WorkBuddy Code CN.app` 自带 `@tencent/turing-shield-sdk` 的 `darwin-x64` / `darwin-arm64` 预编译包，`scripts/device-token/generate.cjs` 已自动识别并切换到 `initialize / fetchRiskDetect` 接口（无 `turing-sdk-variant.json` 时默认允许对齐 `channelId=109144` / `WorkBuddy` / `5.13.2`）：
+
+```bash
+node scripts/device-token/generate.cjs \
+  --client workbuddy \
+  --sdk "/Applications/WorkBuddy Code CN.app/Contents/Resources/app/extensions/genie/out/extension/native/turing-shield" \
+  --out "$HOME/.workbuddy/turing-token/<账号UID>.txt"
+```
+
+配合 `launchd` 或 `cron` 每 **3–4 分钟**刷新一次，并在网关配置 `upstream.device_token_file` 指向目录 `$HOME/.workbuddy/turing-token`（5 秒热读，无需重启）。
+
+> 若该 `.app` 目录下存在 `turing-sdk-variant.json` 标注为 `overseas`，脚本仍会拒绝用于国内版渠道；如需按 VSCode 渠道（`109137`）调用，可显式传 `--client vscode`。
 
 ### 方案 B：Linux 无头服务器（`wine64` + Windows `node.exe` + systemd）
 

@@ -40,6 +40,7 @@ def panel_options(app):
         "daily_token_limit": wb_settings.daily_token_limit(app.ACCOUNTS_DIR),
         "daily_credit_limit": wb_settings.daily_credit_limit(app.ACCOUNTS_DIR),
         "model_daily_token_limit": wb_settings.model_daily_token_limit(app.ACCOUNTS_DIR),
+        "model_daily_token_limits": wb_settings.model_daily_token_limits(app.ACCOUNTS_DIR),
         "pricing_refresh_minutes": wb_settings.pricing_refresh_minutes(app.ACCOUNTS_DIR),
         "credits_refresh_hours": wb_settings.credits_refresh_hours(app.ACCOUNTS_DIR),
         "realtime_credit_deduct": wb_settings.realtime_credit_deduct(app.ACCOUNTS_DIR),
@@ -83,6 +84,7 @@ def panel_options(app):
         "filter_models_by_key": wb_settings.filter_models_by_key(app.ACCOUNTS_DIR),
         "reasoning_effort_map": wb_settings.reasoning_effort_map(app.ACCOUNTS_DIR),
         "models_only_available": wb_settings.models_only_available(app.ACCOUNTS_DIR),
+        "model_name_price_tag": wb_settings.model_name_price_tag(app.ACCOUNTS_DIR),
         "identity": wb_settings.identity_config(app.ACCOUNTS_DIR),
         "identity_version_defaults": wb_identity.default_versions(),
         "codearts": wb_codearts.masked_config(app.ACCOUNTS_DIR),
@@ -443,6 +445,36 @@ def _limits_and_schedule(app, handler, payload, reply):
         reply[key] = wb_settings.limit_value(app.ACCOUNTS_DIR, key)
     if limits_payload is not None:
         reply["limits"] = wb_settings.limits_snapshot(app.ACCOUNTS_DIR)
+    if "model_daily_token_limits" in payload:
+        raw_map = payload.get("model_daily_token_limits")
+        if not isinstance(raw_map, dict):
+            return handler._error(400, "model_daily_token_limits must be an object",
+                               "invalid_request_error")
+        validated = {}
+        for k, v in raw_map.items():
+            if not isinstance(k, str):
+                return handler._error(400, "model_daily_token_limits keys must be strings",
+                                   "invalid_request_error")
+            mid = k.strip()
+            if not mid or len(mid) > 128 or any(ord(ch) < 32 for ch in mid):
+                return handler._error(400, "model_daily_token_limits contains an invalid model id",
+                                   "invalid_request_error")
+            if isinstance(v, bool):
+                return handler._error(400, "model_daily_token_limits values must be whole numbers",
+                                   "invalid_request_error")
+            try:
+                num = int(v)
+            except (TypeError, ValueError):
+                return handler._error(400, "model_daily_token_limits values must be whole numbers",
+                                   "invalid_request_error")
+            if num < 0:
+                return handler._error(400, "model_daily_token_limits values cannot be negative",
+                                   "invalid_request_error")
+            if num > 0:
+                validated[mid] = num
+        reply["model_daily_token_limits"] = wb_settings.set_model_daily_token_limits(
+            app.ACCOUNTS_DIR, validated)
+        touched.add("model_daily_token_limit")
     if "credit_guard" in payload:
         reply["credit_guard"] = wb_settings.set_credit_guard(app.ACCOUNTS_DIR, payload["credit_guard"])
         touched.add("credit_guard")
@@ -748,6 +780,13 @@ def _protocols_and_models(app, handler, payload, reply):
                                "invalid_request_error")
         wb_settings.set_models_only_available(app.ACCOUNTS_DIR, raw)
         reply["models_only_available"] = raw
+    if "model_name_price_tag" in payload:
+        raw = payload.get("model_name_price_tag")
+        if not isinstance(raw, bool):
+            return handler._error(400, "model_name_price_tag must be true or false",
+                               "invalid_request_error")
+        wb_settings.set_model_name_price_tag(app.ACCOUNTS_DIR, raw)
+        reply["model_name_price_tag"] = raw
     return _CONTINUE
 
 

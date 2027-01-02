@@ -13,6 +13,7 @@ import threading
 import time
 import random
 import wb_accounts
+import wb_identity
 import wb_tasks
 import wb_quota_scan
 import wb_settings
@@ -362,6 +363,9 @@ class Scheduler:
                 except Exception:
                     pass
             if cn_only and acct.realm != "cn":
+                continue
+            if wb_identity.cn_session_heartbeat_skipped(
+                    self.pool.dir, acct.realm, getattr(acct, "product", "workbuddy")):
                 continue
             if float(getattr(acct, "next_heartbeat_at", 0.0) or 0.0) <= now:
                 due.append(acct)

@@ -42,6 +42,7 @@ type deepPolicy struct {
 	Guards                                 creditScopes `json:"credit_guard,omitempty"`
 	zone                                   *time.Location
 	daily                                  map[string]dailyGuard
+	modelDailyOverrides                    map[string]int64
 	Renew                                  map[string]int64           `json:"renew"`
 	MediaBudgets                           map[string]deepMediaBudget `json:"media_budgets"`
 	AccountsDir                            string                     `json:"accounts_dir"`
@@ -1438,9 +1439,21 @@ func (g *gateway) deepRequest(w http.ResponseWriter, r *http.Request, routeName 
 		}
 		if p.AccountsDir != "" && !provider && plan.Upstream.Headers != nil {
 			upCfg := readDiskUpstreamDeviceConfig(p.AccountsDir)
+			if reason := diskDeviceTokenGateBlock(
+				p.AccountsDir, upCfg, a.Realm, p.Profiles[a.UID],
+				a.UID, p.AccountDeviceTokens[a.UID],
+				plan.Upstream.Headers["X-Enterprise-Id"], plan.Upstream.Headers["Authorization"],
+			); reason != "" {
+				status = 503
+				reject(status, "device-token gate: "+reason)
+				return
+			}
 			if diskLinuxCNClient(upCfg, a.Realm, p.Profiles[a.UID]) {
 				delete(plan.Upstream.Headers, "X-Device-Token")
 				plan.Upstream.Headers["X-Device-Token-Error"] = linuxDeviceTokenError
+			} else if diskLegacy279CNClient(upCfg, a.Realm, p.Profiles[a.UID]) {
+				delete(plan.Upstream.Headers, "X-Device-Token")
+				delete(plan.Upstream.Headers, "X-Device-Token-Error")
 			} else if diskDeviceTokenAllowed(upCfg, a.Realm) {
 				freshDevTok := resolveDiskDeviceToken(p.AccountsDir, upCfg, a.Realm, a.UID, p.AccountDeviceTokens[a.UID], "")
 				if freshDevTok != "" {

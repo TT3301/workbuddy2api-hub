@@ -153,6 +153,10 @@ function sdkCandidates(sdkPath) {
     'vendor/turing/win32-x64/turing_sdk.node',
     'prebuilds/win32-x64/@tencent+turing-shield-sdk.node',
     'native/turing-shield/prebuilds/win32-x64/@tencent+turing-shield-sdk.node',
+    'prebuilds/darwin-arm64/@tencent+turing-shield-sdk.node',
+    'prebuilds/darwin-x64/@tencent+turing-shield-sdk.node',
+    'native/turing-shield/prebuilds/darwin-arm64/@tencent+turing-shield-sdk.node',
+    'native/turing-shield/prebuilds/darwin-x64/@tencent+turing-shield-sdk.node',
   ];
   const out = [];
   for (const rel of rels) {
@@ -201,28 +205,34 @@ async function fetchToken({ sdkDir, client = 'workbuddy', channel, product, vers
   }
 
   let raw;
-  if (preset.api === 'shield') {
-    const fetchRisk = typeof binding.fetchRiskDetect === 'function'
-      ? binding.fetchRiskDetect.bind(binding)
-      : (typeof binding.syncFetchRiskDetect === 'function'
-        ? binding.syncFetchRiskDetect.bind(binding)
-        : null);
-    if (typeof binding.initialize !== 'function' || !fetchRisk) {
+  const hasClassic = typeof binding.configure === 'function' && typeof binding.fetchDeviceToken === 'function';
+  const fetchRisk = typeof binding.fetchRiskDetect === 'function'
+    ? binding.fetchRiskDetect.bind(binding)
+    : (typeof binding.syncFetchRiskDetect === 'function'
+      ? binding.syncFetchRiskDetect.bind(binding)
+      : null);
+  const hasShield = typeof binding.initialize === 'function' && !!fetchRisk;
+  const useShield = preset.api === 'shield' || (!hasClassic && hasShield);
+
+  if (useShield) {
+    if (!hasShield) {
       throw new Error('VSCode SDK missing initialize / fetchRiskDetect (' + entry + ')');
     }
-    if (typeof product !== 'string' || !product || typeof version !== 'string' || !version) {
+    const shieldProduct = product || (client !== 'vscode' ? 'WorkBuddy' : '');
+    const shieldVersion = version || (client !== 'vscode' ? '5.13.2' : '');
+    if (typeof shieldProduct !== 'string' || !shieldProduct || typeof shieldVersion !== 'string' || !shieldVersion) {
       throw new Error('VSCode client requires non-empty product and version');
     }
     await binding.initialize({
       channelId,
-      productName: product,
-      productVersion: version,
+      productName: shieldProduct,
+      productVersion: shieldVersion,
       enableKeyChainStorage: false,
     });
     const result = await fetchRisk(true, true);
     raw = typeof result === 'string' ? result : (result && result.token);
   } else {
-    if (typeof binding.configure !== 'function' || typeof binding.fetchDeviceToken !== 'function') {
+    if (!hasClassic) {
       throw new Error('SDK missing configure / fetchDeviceToken (' + entry + ')');
     }
     // CLI 2.192.0 deliberately passes undefined product/version so the native
