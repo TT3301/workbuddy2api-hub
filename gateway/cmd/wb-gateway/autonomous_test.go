@@ -201,4 +201,29 @@ func TestDailyAllowedExemptsFreeModelsFromCreditCap(t *testing.T) {
 	if a, err := d.dailyAllowed(p, p.Accounts, "hy4flash-free"); err != nil || len(a) != 0 {
 		t.Fatalf("daily token cap still applies to free models: len=%d err=%v", len(a), err)
 	}
+	// Issue #217: per-model daily token overrides apply even when scalar limits are 0.
+	p.daily = nil
+	p.modelDailyOverrides = nil
+	if err := p.localLimits([]byte(`{"usage_storage":"sqlite","limits":{"daily_token_limit":{"global":0},"daily_credit_limit":{"global":0},"model_daily_token_limit":{"global":0}},"model_daily_token_limits":{"hy4flash-free":5,"deepseek-v4.1-flash":100}}`)); err != nil {
+		t.Fatalf("localLimits with model_daily_token_limits failed: %v", err)
+	}
+	if a, err := d.dailyAllowed(p, p.Accounts, "paid-model"); err != nil || len(a) != len(p.Accounts) {
+		t.Fatalf("unlisted paid-model should remain allowed when scalar default is 0: len=%d err=%v", len(a), err)
+	}
+	p.modelDailyOverrides = map[string]int64{"paid-model": 5, "deepseek-v4.1-flash": 100}
+	if a, err := d.dailyAllowed(p, p.Accounts, "paid-model"); err != nil || len(a) != 0 {
+		t.Fatalf("per-model override should block paid-model at 5 (>=7 used): len=%d err=%v", len(a), err)
+	}
+	if a, err := d.dailyAllowed(p, p.Accounts, "deepseek-v4.1-flash"); err != nil || len(a) != len(p.Accounts) {
+		t.Fatalf("per-model override should allow deepseek-v4.1-flash: len=%d err=%v", len(a), err)
+	}
+	// diskSupportedGuards accepts valid map and rejects null / negative / non-object.
+	if !diskSupportedGuards(diskFields{"limits": []byte(`{}`), "model_daily_token_limits": []byte(`{"hy4flash-free":50000000}`)}) {
+		t.Fatal("expected valid model_daily_token_limits to pass diskSupportedGuards")
+	}
+	for _, bad := range []string{`null`, `123`, `{"a":-1}`, `{"":10}`} {
+		if diskSupportedGuards(diskFields{"limits": []byte(`{}`), "model_daily_token_limits": []byte(bad)}) {
+			t.Fatalf("expected invalid model_daily_token_limits %s to be rejected", bad)
+		}
+	}
 }

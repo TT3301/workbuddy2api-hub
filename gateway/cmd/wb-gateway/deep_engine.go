@@ -42,6 +42,7 @@ type deepPolicy struct {
 	Guards                                 creditScopes `json:"credit_guard,omitempty"`
 	zone                                   *time.Location
 	daily                                  map[string]dailyGuard
+	modelDailyOverrides                    map[string]int64
 	Renew                                  map[string]int64           `json:"renew"`
 	MediaBudgets                           map[string]deepMediaBudget `json:"media_budgets"`
 	AccountsDir                            string                     `json:"accounts_dir"`

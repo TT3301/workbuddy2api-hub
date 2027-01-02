@@ -15683,6 +15683,15 @@ html[data-ui="next"] #pageSettings .next-settings-group.active .next-settings-gr
                 <div class="tw-meta tw-mt-0.5">
                   账号在单个模型上当日消耗的 token 达到该值后，该模型自动切到其他账号（同一账号的其他模型不受影响）；本地时间 0 点后自动恢复。
                 </div>
+                <div class="settings-subpanel">
+                  <div class="tw-meta">
+                    按模型单独覆盖上限（如 <code>hy4flash-free</code> 填 <code>50000000</code>，<code>deepseek-v4.1-flash</code> 填 <code>200000000</code>）；未列出的模型沿用右侧默认上限。
+                  </div>
+                  <div id="modelDailyLimitsRows" class="tw-mt-1.5" style="display:flex;flex-direction:column;gap:6px"></div>
+                  <div class="tw-form-actions tw-mt-1.5">
+                    <button type="button" class="sec mini" id="btnAddModelDailyLimit" onclick="addModelDailyLimitRow()">+ 添加模型覆盖</button>
+                  </div>
+                </div>
               </td>
               <td data-label="全局默认"><input id="limitGlobalModelDailyToken" class="limit-input" type="number" min="0" step="1000000" value="0"></td>
               <td class="limit-realm-col" style="display:none" data-label="国际版"><input id="limitIntlModelDailyToken" class="limit-input" type="number" min="0" step="1000000" placeholder="继承全局"></td>
@@ -16298,7 +16307,7 @@ html[data-ui="next"] #pageSettings .next-settings-group.active .next-settings-gr
         </div>
         <div id="setDeviceTokenFeederBox" class="dt-feeder-box">
           <div class="dt-feeder-head">
-            <div class="dt-feeder-title">Windows 本机自动供给器 <em id="setDeviceTokenFeederState"></em></div>
+            <div class="dt-feeder-title">本机自动供给器（Windows / macOS） <em id="setDeviceTokenFeederState"></em></div>
             <div class="tw-form-actions">
               <label class="tw-check-row">
                 <input id="setDeviceTokenFeederEnabled" type="checkbox" class="tw-check">
@@ -16310,7 +16319,7 @@ html[data-ui="next"] #pageSettings .next-settings-group.active .next-settings-gr
             </div>
           </div>
           <div class="tw-help tw-mt-1.5">
-            仅扫描本机已合法安装的官方 WorkBuddy <code>native/turing-sdk</code>（不内置闭源二进制），按设定间隔在隔离子进程刷新并写入双内核共享状态（Python / Go 5s 热读，优先级低于按号推送与 <code>device_token_file</code>）。默认关闭。
+            仅扫描本机已合法安装的官方 WorkBuddy <code>native/turing-sdk</code> 或 macOS <code>WorkBuddy Code CN.app</code> <code>native/turing-shield</code>（不内置闭源二进制），按设定间隔在隔离子进程刷新并写入双内核共享状态（Python / Go 5s 热读，优先级低于按号推送与 <code>device_token_file</code>）。默认关闭。
           </div>
           <div id="setDeviceTokenFeederMeta" class="tw-help tw-mt-1.5"></div>
           <div class="tw-form-row tw-mt-2">
@@ -19644,7 +19653,7 @@ function raccoonAccountMatchesFilters(a, skipColFilters){
   if(!a) return false;
   const q = RACCOON_FILTERS.query.trim().toLowerCase();
   if(q){
-    const hay = [a.nickname, a.user_name, a.note, a.group, a.uid, a.email, a.reason, a.last_error]
+    const hay = [a.nickname, a.user_name, a.note, a.group, a.uid, a.email, a.phone, a.reason, a.last_error]
       .filter(Boolean).join(" ").toLowerCase();
     if(hay.indexOf(q) < 0) return false;
   }
@@ -19916,16 +19925,20 @@ function raccoonAccountRowHtml(a){
   const expRaw = a.expires_at ? String(a.expires_at).replace("T", " ") : "";
   const expShort = expRaw ? expRaw.slice(5, 16) : "";
   const uidTip = "UID：" + uidRaw
+    + (a.phone ? " · 手机：" + a.phone : "")
     + (expRaw ? " · 到期：" + expRaw : "")
     + (a.token_remaining ? " · 剩余 " + a.token_remaining : "")
     + (a.device_bound === "bound" ? " · 可信设备已绑定"
       : (a.device_bound === "unbound" ? " · 未绑定设备（每日300分需绑定）" : ""));
+  const phoneLine = a.phone
+    ? '<div class="rc-acct-meta mono" title="绑定手机号（已脱敏）：' + esc(String(a.phone)) + '">手机：' + esc(String(a.phone)) + '</div>'
+    : "";
   const metaParts = [];
   if(expShort) metaParts.push("到期：" + esc(expShort));
   if(a.token_remaining) metaParts.push("剩 " + esc(String(a.token_remaining)));
-  const metaLine = metaParts.length
+  const metaLine = phoneLine + (metaParts.length
     ? '<div class="rc-acct-meta" title="' + esc(uidTip) + '">' + metaParts.join(" · ") + '</div>'
-    : "";
+    : "");
   const devLine = a.device_bound === "unbound"
     ? '<div class="rc-dev-warn">未绑定设备</div>'
     : "";
@@ -32851,8 +32864,65 @@ function toggleLimitRealms(show){
   });
 }
 
+function renderModelDailyLimitRows(map){
+  const box = document.getElementById('modelDailyLimitsRows');
+  if(!box) return;
+  box.innerHTML = '';
+  const entries = Object.entries(map && typeof map === 'object' ? map : {})
+    .filter(([k, v]) => k && Number(v) > 0)
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  for(const [modelId, limitVal] of entries){
+    addModelDailyLimitRow(modelId, limitVal);
+  }
+}
+
+function addModelDailyLimitRow(modelId, limitVal){
+  const box = document.getElementById('modelDailyLimitsRows');
+  if(!box) return;
+  const row = document.createElement('div');
+  row.className = 'model-daily-limit-row';
+  row.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+  row.innerHTML =
+    '<input type="text" class="tw-control tw-control-compact model-daily-limit-id" style="flex:1;min-width:150px" placeholder="模型 ID（如 hy4flash-free）">' +
+    '<input type="number" min="0" step="1000000" class="limit-input model-daily-limit-val" style="width:140px" placeholder="每日 Token 上限">' +
+    '<button type="button" class="sec mini" onclick="this.parentElement.remove()">删除</button>';
+  row.querySelector('.model-daily-limit-id').value = String(modelId || '');
+  row.querySelector('.model-daily-limit-val').value = (limitVal != null && limitVal !== '') ? String(limitVal) : '';
+  box.appendChild(row);
+}
+
+function collectModelDailyLimits(){
+  const box = document.getElementById('modelDailyLimitsRows');
+  if(!box) return { ok: true, value: {} };
+  const out = {};
+  for(const row of box.querySelectorAll('.model-daily-limit-row')){
+    const idEl = row.querySelector('.model-daily-limit-id');
+    const valEl = row.querySelector('.model-daily-limit-val');
+    const mid = String((idEl && idEl.value) || '').trim();
+    const rawVal = String((valEl && valEl.value) || '').trim();
+    if(!mid && !rawVal) continue;
+    if(!mid){
+      if(idEl) idEl.focus();
+      toast('请填写模型 ID（不需要覆盖可点右侧删除）', 'warn');
+      return { ok: false };
+    }
+    const num = Number(rawVal);
+    if(rawVal === '' || !Number.isFinite(num) || num < 0 || Math.floor(num) !== num){
+      if(valEl) valEl.focus();
+      toast('模型「' + mid + '」的每日 Token 上限请填 0 或正整数', 'warn');
+      return { ok: false };
+    }
+    if(num > 0) out[mid] = num;
+  }
+  return { ok: true, value: out };
+}
+
 function applyLimits(data){
   const limits = data.limits || {};
+  const modelOverrides = (data.model_daily_token_limits && typeof data.model_daily_token_limits === 'object')
+    ? data.model_daily_token_limits : {};
+  const modelOverrideCount = Object.keys(modelOverrides).length;
+  renderModelDailyLimitRows(modelOverrides);
   const anyOverride = LIMIT_FIELDS.some(
     field => limitHasOverride(limits[field.key] || {}));
   for(const field of LIMIT_FIELDS){
@@ -32872,8 +32942,15 @@ function applyLimits(data){
     }
     const state = document.getElementById('set' + field.id + 'State');
     if(state){
-      state.textContent = limitBadge(entry);
-      state.style.color = (globalValue > 0 || anyOverride) ? 'var(--accent2)' : 'var(--dim)';
+      if(field.key === 'model_daily_token_limit' && modelOverrideCount > 0){
+        const base = limitBadge(entry);
+        const suffix = modelOverrideCount + ' 个模型覆盖';
+        state.textContent = (base === '(全部关闭)') ? ('(' + suffix + ')') : (base.slice(0, -1) + ' · ' + suffix + ')');
+        state.style.color = 'var(--accent2)';
+      } else {
+        state.textContent = limitBadge(entry);
+        state.style.color = (globalValue > 0 || anyOverride) ? 'var(--accent2)' : 'var(--dim)';
+      }
     }
   }
   const expiringToggle = document.getElementById('setExpiringWindowToggle');
@@ -32918,9 +32995,11 @@ async function saveLimits(btn){
     }
     payload[field.key] = entry;
   }
+  const collectedModels = collectModelDailyLimits();
+  if(!collectedModels.ok) return;
   if(btn) btn.disabled = true;
   try {
-    await postJSON('/settings/save', {limits: payload});
+    await postJSON('/settings/save', {limits: payload, model_daily_token_limits: collectedModels.value});
     toast('限额已保存', 'ok');
     loadSettings();
   } catch(e) {

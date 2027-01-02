@@ -136,7 +136,7 @@ func diskSupportedGuards(m diskFields) bool {
 	for name := range m {
 		switch name {
 		case "launcher_key", "auth_disabled", "api_keys", "api_key_set", "api_key", "ip_blacklist", "account_max_concurrent", "chat_concurrency", "limits",
-			"daily_token_limit", "daily_credit_limit", "model_daily_token_limit", "reserve_credits",
+			"daily_token_limit", "daily_credit_limit", "model_daily_token_limit", "model_daily_token_limits", "reserve_credits",
 			"enable_anthropic_messages", "model_aliases_enabled", "model_aliases", "default_realm", "prompt", "upstream",
 			"expiring_today_first", "prompt_redact", "strict_settlement", "identity_versions",
 			"models_only_available", "filter_models_by_key", "exposed_models", "slow_mode",
@@ -184,6 +184,24 @@ func diskSupportedGuards(m diskFields) bool {
 				return false
 			}
 			if string(raw) != "null" && !diskGuardValue(name, raw) {
+				return false
+			}
+		}
+	}
+	if raw, exists := m["model_daily_token_limits"]; exists {
+		if string(raw) == "null" {
+			return false
+		}
+		var overrides map[string]json.RawMessage
+		if json.Unmarshal(raw, &overrides) != nil || overrides == nil {
+			return false
+		}
+		for k, v := range overrides {
+			mid := strings.TrimSpace(k)
+			if mid == "" || len(mid) > 128 {
+				return false
+			}
+			if !diskGuardValue("model_daily_token_limit", v) {
 				return false
 			}
 		}

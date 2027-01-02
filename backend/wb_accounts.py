@@ -2512,6 +2512,7 @@ class Account(object):
         # every other model keeps working. Resolved from the global setting
         # by AccountPool.apply_model_daily_token_limit(); 0 disables it.
         self.model_daily_token_limit = 0
+        self.model_daily_token_limits = {}
         self.model_daily_tokens = None
         # Serialise token refresh and file writes. Request threads, /health,
         # dashboard polls and the scheduler can all reach refresh()/save() for
@@ -2824,6 +2825,7 @@ class Account(object):
                                   else None),
             "creditLimitReached": self.credit_limit_reached(),
             "modelDailyTokenLimit": int(self.model_daily_token_limit or 0),
+            "modelDailyTokenLimits": dict(self.model_daily_token_limits or {}),
             "modelDailyTokens": ({str(k): int(v)
                                   for k, v in self.model_daily_tokens.items()}
                                  if isinstance(self.model_daily_tokens, dict)
@@ -3743,17 +3745,40 @@ class Account(object):
                     restored.append(mid)
         return sorted(restored)
 
+    def effective_model_daily_token_limit(self, model=None):
+        """Return the effective daily token limit for `model` (override -> default)."""
+        if model and isinstance(self.model_daily_token_limits, dict):
+            if model in self.model_daily_token_limits:
+                try:
+                    val = int(self.model_daily_token_limits[model] or 0)
+                except (TypeError, ValueError):
+                    val = 0
+                if val > 0:
+                    return val
+            lowered = str(model).strip().lower()
+            for key, raw in self.model_daily_token_limits.items():
+                if str(key).strip().lower() == lowered:
+                    try:
+                        val = int(raw or 0)
+                    except (TypeError, ValueError):
+                        val = 0
+                    if val > 0:
+                        return val
+        try:
+            return max(0, int(self.model_daily_token_limit or 0))
+        except (TypeError, ValueError):
+            return 0
+
     def model_token_limit_blocked(self, model=None):
         """True when `model` already burned its daily token budget today.
 
         Only the named model is refused; the account's other models keep
         working, and an uncounted model never blocks.
         """
-        try:
-            limit = int(self.model_daily_token_limit or 0)
-        except (TypeError, ValueError):
-            limit = 0
-        if limit <= 0 or not model:
+        if not model:
+            return False
+        limit = self.effective_model_daily_token_limit(model)
+        if limit <= 0:
             return False
         per = self.model_daily_tokens
         if not isinstance(per, dict):
@@ -7748,23 +7773,28 @@ class AccountPool(object):
                                  % str(account.uid)[:8])
         return values
 
-    def apply_model_daily_token_limit(self, values=None, per_model=None):
+    def apply_model_daily_token_limit(self, values=None, per_model=None, overrides=None):
         """Re-resolve the per-model daily token guard for every account.
 
         `per_model` is uid -> {model: tokens counted today}; None keeps the
-        last known counts. A blocked model never takes the whole account
-        with it - ready(model) refuses exactly the models that are out of
-        budget, and only their state changes are logged.
+        last known counts. `overrides` is {model_id: positive int}. A blocked
+        model never takes the whole account with it - ready(model) refuses
+        exactly the models that are out of budget, and only their state
+        changes are logged.
         """
         import wb_settings
 
         if values is None:
             values = wb_settings.limit_values(self.dir, "model_daily_token_limit")
+        if overrides is None:
+            overrides = wb_settings.model_daily_token_limits(self.dir)
+        clean_overrides = dict(overrides or {})
         with self._lock:
             for account in self.accounts:
                 limit = _realm_limit(values, account.realm)
                 was_blocked = account.blocked_model_names()
                 account.model_daily_token_limit = limit
+                account.model_daily_token_limits = dict(clean_overrides)
                 if per_model is not None:
                     raw = per_model.get(account.uid) or {}
                     try:
@@ -7777,7 +7807,8 @@ class AccountPool(object):
                     self.log("account %s model %s parked: daily token limit "
                              "reached (%s/%s tokens today)"
                              % (str(account.uid)[:8], mid,
-                                (account.model_daily_tokens or {}).get(mid), limit))
+                                (account.model_daily_tokens or {}).get(mid),
+                                account.effective_model_daily_token_limit(mid)))
                 for mid in sorted(was_blocked - now_blocked):
                     self.log("account %s model %s resumed: daily token limit "
                              "cleared" % (str(account.uid)[:8], mid))

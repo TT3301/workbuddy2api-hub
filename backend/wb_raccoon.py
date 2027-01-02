@@ -666,6 +666,48 @@ def _pick_first_text(payload, keys):
     return ""
 
 
+_PHONE_KEYS = (
+    "phone", "mobile", "phone_number", "phoneNumber",
+    "mobile_phone", "mobilePhone", "telephone", "tel",
+    "bind_phone", "bindPhone",
+)
+_PHONE_NESTED_KEYS = ("user", "user_info", "userInfo", "profile", "account")
+
+
+def _extract_phone(data):
+    """Best-effort phone number extraction from user_info/login payloads."""
+    if not isinstance(data, dict):
+        return ""
+    found = _pick_first_text(data, _PHONE_KEYS)
+    if found:
+        return found
+    for nested_key in _PHONE_NESTED_KEYS:
+        nested = data.get(nested_key)
+        if isinstance(nested, dict):
+            found = _pick_first_text(nested, _PHONE_KEYS)
+            if found:
+                return found
+    return ""
+
+
+def _mask_phone(value):
+    """Mask phone number for UI display (e.g. 13812345678 -> 138****5678)."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if "*" in text:
+        return text
+    digits = "".join(ch for ch in text if ch.isdigit())
+    if len(digits) >= 7:
+        prefix = "+86 " if text.startswith("+86") and len(digits) == 13 else ""
+        body = digits[2:] if prefix else digits
+        if len(body) >= 7:
+            return "%s%s****%s" % (prefix, body[:3], body[-4:])
+    if len(text) >= 4:
+        return "%s****%s" % (text[:2], text[-2:])
+    return "****"
+
+
 def _sanitize_auth_doc(data):
     if not isinstance(data, dict):
         return None
@@ -685,12 +727,15 @@ def _sanitize_auth_doc(data):
     if not uid:
         return None
     nickname = _pick_first_text(data, ("nickname", "name", "office_org_name")) or uid
+    phone = _extract_phone(data)
     expires_at = _parse_ts_millis(data.get("expires_at") or data.get("expiresAt"))
     if not expires_at and access:
         expires_at = _jwt_expiry_ms(access)
     doc = dict(data)
     doc["uid"] = uid
     doc["nickname"] = nickname
+    if phone:
+        doc["phone"] = phone
     doc["access_token"] = access
     if refresh:
         doc["refresh_token"] = refresh
@@ -781,6 +826,7 @@ class RaccoonAccount(object):
         self.name = self.uid
         self.nickname = str(auth.get("nickname") or self.uid)
         self.email = str(auth.get("email") or "")
+        self.phone = str(auth.get("phone") or "").strip()
         self.proxy_slot = str(auth.get("proxySlot") or auth.get("proxy_slot") or "").strip()
         self.proxy = ""
         self.disabled = False
@@ -1086,6 +1132,7 @@ class RaccoonAccount(object):
             "nickname": self.nickname,
             "user_name": self.nickname,
             "email": self.email,
+            "phone": _mask_phone(self.phone),
             "credits": credits,
             "checkin": self.checkin,
             "disabled": self.disabled,
@@ -1294,6 +1341,7 @@ class RaccoonPool(object):
                 existing.auth = saved
                 existing.nickname = saved.get("nickname") or existing.uid
                 existing.email = str(saved.get("email") or existing.email)
+                existing.phone = str(saved.get("phone") or existing.phone).strip()
                 existing.proxy_slot = str(saved.get("proxySlot") or "").strip()
                 existing.needs_relogin = False
                 existing.auth_err_count = 0
@@ -2146,6 +2194,7 @@ def get_user_info(token_or_acct, cfg=None):
     uid = _pick_first_text(data, ("id", "user_id", "uid"))
     nickname = _pick_first_text(data, ("name", "nickname", "office_org_name"))
     org = _pick_first_text(data, ("office_org_name", "org_code"))
+    phone = _extract_phone(data)
     td = data.get("trusted_device") if isinstance(data.get("trusted_device"), dict) else {}
     device_state = str(td.get("device_bind_state") or "").strip()
     device_bound = td.get("bound")
@@ -2155,6 +2204,7 @@ def get_user_info(token_or_acct, cfg=None):
         "uid": uid,
         "nickname": nickname,
         "org": org,
+        "phone": phone,
         "created_at": _pick_first_text(data, ("created_at", "register_time", "createdAt")),
         "device_bound": bool(device_bound) if isinstance(device_bound, bool) else (device_state == "bound"),
         "device_state": device_state,
@@ -2317,13 +2367,17 @@ def _exchange_authorization_code(cfg, code):
     refresh = _strip_bearer(_pick_first_text(data, ("refresh_token", "refreshToken")))
     if not access:
         raise RaccoonServerError("小浣熊授权码换票未返回 access_token", status=502)
-    return {
+    res = {
         "uid": _pick_first_text(data, ("user_id", "uid", "userId")) or _jwt_user_id(access),
         "nickname": _pick_first_text(data, ("office_org_name", "office_identity", "name", "nickname")),
         "access_token": access,
         "refresh_token": refresh,
         "expires_at": _parse_ts_millis(data.get("expires_at")) or _jwt_expiry_ms(access),
     }
+    phone = _extract_phone(data)
+    if phone:
+        res["phone"] = phone
+    return res
 
 
 def _finish_login(cfg, doc):
@@ -2334,6 +2388,8 @@ def _finish_login(cfg, doc):
             doc["uid"] = uid
         if nick:
             doc["nickname"] = nick
+        if profile.get("phone"):
+            doc["phone"] = profile["phone"]
         if profile.get("created_at"):
             doc["register_at"] = profile["created_at"]
         if profile.get("device_state"):
@@ -4188,11 +4244,20 @@ def credit_detail(config, uid):
     device_state = str(acct.auth.get("device_bound") or "")
     try:
         _, _, _, prof = get_user_info(acct, config)
+        dirty = False
         if prof.get("device_state"):
             device_state = prof["device_state"]
             with acct._lock:
                 acct.auth["device_bound"] = device_state
                 acct.auth["device_checked_at"] = _beijing_iso()
+                dirty = True
+        if prof.get("phone") and prof["phone"] != acct.auth.get("phone"):
+            with acct._lock:
+                acct.auth["phone"] = prof["phone"]
+                acct.phone = prof["phone"]
+                dirty = True
+        if dirty:
+            with acct._lock:
                 acct.auth = save_auth(pool.accounts_dir, acct.auth)
     except RaccoonError:
         pass
@@ -4362,12 +4427,16 @@ def _checkin_account(acct, cfg=None, timeout=15.0):
             device_state = prof["device_state"]
         if prof.get("created_at"):
             reg_at = prof["created_at"]
+        phone = str(prof.get("phone") or "").strip()
         with acct._lock:
             if device_state:
                 acct.auth["device_bound"] = device_state
                 acct.auth["device_checked_at"] = _beijing_iso()
             if reg_at:
                 acct.auth["register_at"] = reg_at
+            if phone and phone != acct.auth.get("phone"):
+                acct.auth["phone"] = phone
+                acct.phone = phone
             acct.auth = save_auth(acct.pool.accounts_dir, acct.auth)
     except RaccoonError:
         pass
@@ -4711,9 +4780,16 @@ def test_account(config, uid):
         _ensure_token(acct, config)
         _, _, _, prof = get_user_info(acct, config)
         with acct._lock:
+            dirty = False
             if prof.get("device_state"):
                 acct.auth["device_bound"] = prof["device_state"]
                 acct.auth["device_checked_at"] = _beijing_iso()
+                dirty = True
+            if prof.get("phone") and prof["phone"] != acct.auth.get("phone"):
+                acct.auth["phone"] = prof["phone"]
+                acct.phone = prof["phone"]
+                dirty = True
+            if dirty:
                 acct.auth = save_auth(pool.accounts_dir, acct.auth)
         models = ensure_models(acct, config, force=True, timeout=15.0)
         bal = fetch_balance(acct, config, timeout=15.0)

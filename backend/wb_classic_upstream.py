@@ -1437,7 +1437,7 @@ def _open_upstream(payload, session_key, realm, prebuilt_body, allow_product_swi
             and all(a.model_token_limit_blocked(model) for a in candidates)):
         reason = ("every usable account reached today's token limit for %s "
                   "(%s per account); the model resumes after local midnight"
-                  % (model, wb_settings.model_daily_token_limit(app.ACCOUNTS_DIR, realm)))
+                  % (model, wb_settings.effective_model_daily_token_limit(app.ACCOUNTS_DIR, model, realm)))
         midnight = app.seconds_until_local_midnight()
         raise app.RateLimited(None, reason, wait=midnight, message=reason,
                           reset_at=time.time() + midnight)

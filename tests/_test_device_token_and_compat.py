@@ -1342,6 +1342,59 @@ class TestLocalDeviceTokenFeeder(unittest.TestCase):
         self.assertEqual(det["runtime_path"], os.path.join(v5132_dir, "WorkBuddy-app.exe"))
         self.assertTrue(det["use_electron_node"])
 
+    def test_detect_local_sdk_macos_workbuddy_code_app(self):
+        import plistlib
+        import wb_device_token_feeder as feeder_mod
+
+        apps_dir = os.path.join(self.directory, "Applications")
+        app_dir = os.path.join(apps_dir, "WorkBuddy Code CN.app")
+        shield_dir = os.path.join(
+            app_dir, "Contents", "Resources", "app", "extensions", "genie", "out",
+            "extension", "native", "turing-shield",
+        )
+        os.makedirs(os.path.join(shield_dir, "lib"), exist_ok=True)
+        with open(os.path.join(shield_dir, "lib", "index.js"), "w", encoding="utf-8") as fh:
+            fh.write("module.exports = {};\n")
+        macos_dir = os.path.join(app_dir, "Contents", "MacOS")
+        os.makedirs(macos_dir, exist_ok=True)
+        electron_bin = os.path.join(macos_dir, "Electron")
+        with open(electron_bin, "wb") as fh:
+            fh.write(b"electron")
+        with open(os.path.join(app_dir, "Contents", "Info.plist"), "wb") as fh:
+            plistlib.dump({"CFBundleShortVersionString": "5.1.2"}, fh)
+
+        fake_script = os.path.join(self.directory, "generate.cjs")
+        with open(fake_script, "w", encoding="utf-8") as fh:
+            fh.write("// stub\n")
+        env = {"WB_DARWIN_APPS_DIR": apps_dir}
+
+        # Prefers system node on macOS (avoids Dock bounce).
+        det_node = feeder_mod.detect_local_sdk(
+            env=env,
+            platform_name="darwin",
+            which_fn=lambda n: "/usr/local/bin/node" if n == "node" else "",
+            script_override=fake_script,
+        )
+        self.assertTrue(det_node["supported"])
+        self.assertTrue(det_node["found"])
+        self.assertEqual(det_node["app_version"], "5.1.2")
+        self.assertEqual(det_node["sdk_dir"], shield_dir)
+        self.assertEqual(det_node["runtime_path"], "/usr/local/bin/node")
+        self.assertEqual(det_node["runtime_kind"], "node")
+        self.assertFalse(det_node["use_electron_node"])
+
+        # Falls back to bundle Contents/MacOS/Electron when system node is missing.
+        det_elec = feeder_mod.detect_local_sdk(
+            env=env,
+            platform_name="darwin",
+            which_fn=lambda _n: "",
+            script_override=fake_script,
+        )
+        self.assertTrue(det_elec["found"])
+        self.assertEqual(det_elec["runtime_path"], electron_bin)
+        self.assertEqual(det_elec["runtime_kind"], "electron")
+        self.assertTrue(det_elec["use_electron_node"])
+
     def test_refresh_once_writes_shared_state_and_sanitizes_errors(self):
         import types
         import wb_device_token_feeder as feeder_mod

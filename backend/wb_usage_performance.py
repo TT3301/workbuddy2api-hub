@@ -1162,11 +1162,12 @@ def apply_model_daily_token_limit(refresh=False):
     if app.POOL is None:
         return 0
     limits = wb_settings.limit_values(app.ACCOUNTS_DIR, "model_daily_token_limit")
+    overrides = wb_settings.model_daily_token_limits(app.ACCOUNTS_DIR)
     per_model = None
-    if any(value > 0 for value in limits.values()):
+    if any(value > 0 for value in limits.values()) or bool(overrides):
         stats = app.daily_usage_stats(ttl=0 if refresh else None)
         per_model = stats["models"] if stats is not None else None
-    return app.POOL.apply_model_daily_token_limit(limits, per_model)
+    return app.POOL.apply_model_daily_token_limit(limits, per_model, overrides=overrides)
 
 
 def apply_daily_guards(refresh=False):
@@ -1194,9 +1195,11 @@ def apply_daily_guards(refresh=False):
     token_limits = guards["daily_token_limit"]
     credit_limits = guards["daily_credit_limit"]
     model_limits = guards["model_daily_token_limit"]
+    model_overrides = wb_settings.model_daily_token_limits(app.ACCOUNTS_DIR)
     wants = (any(v > 0 for v in token_limits.values())
              or any(v > 0 for v in credit_limits.values())
-             or any(v > 0 for v in model_limits.values()))
+             or any(v > 0 for v in model_limits.values())
+             or bool(model_overrides))
     stats = app.daily_usage_stats(ttl=ttl) if wants else None
     # 池上这三个 apply_* 的返回值是它们各自的 limits 字典（不是计数），调用方
     # 谁也没用过；这里数的是「推了几条护栏」，别拿返回值做算术。
@@ -1222,10 +1225,11 @@ def apply_daily_guards(refresh=False):
             app.free_models_by_realm() if credit_on else None)
     if credit_on:
         published += 1
-    model_on = any(v > 0 for v in model_limits.values())
+    model_on = any(v > 0 for v in model_limits.values()) or bool(model_overrides)
     if model_on or refresh:
         app.POOL.apply_model_daily_token_limit(
-            model_limits, stats["models"] if stats is not None else None)
+            model_limits, stats["models"] if stats is not None else None,
+            overrides=model_overrides)
     if model_on:
         published += 1
     return published

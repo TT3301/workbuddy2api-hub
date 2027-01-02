@@ -1412,6 +1412,61 @@ def set_model_daily_token_limit(accounts_dir, value):
     return set_limit(accounts_dir, "model_daily_token_limit", "global", value)["global"]
 
 
+_MODEL_DAILY_LIMITS_MAX_ENTRIES = 200
+
+
+def _clean_model_daily_token_limits(raw):
+    """Normalize per-model daily token limit overrides {model_id: int > 0}."""
+    if not isinstance(raw, dict):
+        return {}
+    cleaned = {}
+    for key, value in raw.items():
+        if not isinstance(key, str):
+            continue
+        model_id = key.strip()
+        if not model_id or len(model_id) > 128 or any(ord(ch) < 32 for ch in model_id):
+            continue
+        if isinstance(value, bool):
+            continue
+        limit = _clean_daily_token_limit(value)
+        if limit > 0:
+            cleaned[model_id] = limit
+    if len(cleaned) > _MODEL_DAILY_LIMITS_MAX_ENTRIES:
+        cleaned = dict(sorted(cleaned.items())[:_MODEL_DAILY_LIMITS_MAX_ENTRIES])
+    return dict(sorted(cleaned.items()))
+
+
+def model_daily_token_limits(accounts_dir):
+    """Per-model daily token limit overrides map {model_id: positive int}."""
+    return _clean_model_daily_token_limits(load(accounts_dir).get("model_daily_token_limits"))
+
+
+def set_model_daily_token_limits(accounts_dir, raw):
+    """Persist per-model daily token limit overrides. Returns cleaned dict."""
+    cleaned = _clean_model_daily_token_limits(raw)
+    with _lock:
+        data = load(accounts_dir)
+        if cleaned:
+            data["model_daily_token_limits"] = cleaned
+        else:
+            data.pop("model_daily_token_limits", None)
+        save(accounts_dir, data)
+    return dict(cleaned)
+
+
+def effective_model_daily_token_limit(accounts_dir, model, realm=None):
+    """Resolve the active daily token limit for one model (override -> default)."""
+    if model:
+        overrides = model_daily_token_limits(accounts_dir)
+        if model in overrides and overrides[model] > 0:
+            return overrides[model]
+        lowered = str(model).strip().lower()
+        for key, value in overrides.items():
+            if key.lower() == lowered and value > 0:
+                return value
+    return model_daily_token_limit(accounts_dir, realm)
+
+
 def expiring_window_days(accounts_dir, realm=None):
     """Window, in days, inside which an account's soonest-expiring credit
     package makes the pool hand that account out first, so credits about to

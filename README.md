@@ -210,7 +210,7 @@ export PYTHONPATH=backend   # PowerShell: $env:PYTHONPATH = "backend"
 python -X utf8 tests/run_all.py
 ```
 
-- 435 个套件：324 个 Python + 111 个 JS（`node` 须在 `PATH` 上）。
+- 436 个套件：325 个 Python + 111 个 JS（`node` 须在 `PATH` 上）。
 - 完整版本更新历史请参阅 [**docs/CHANGELOG.md**](https://github.com/niyouqianma/workbuddy2api-hub/blob/main/docs/CHANGELOG.md)。
 
 ---
@@ -227,7 +227,7 @@ python -X utf8 tests/run_all.py
 - **Account validation 5-pack (PR #304, Python + Go refresh parity + panel)**: Adds `refreshExpiresAt` tracking with local expiry pre-checks, upstream validation via `/v2/plugin/account(s)` and `POST /accounts/validate`, device-code login via `/v2/plugin/device/auth/code`, Web session cookies in `wb_web_session.py` (0600 store, excluded from backups), and `workbuddy-desktop.*.info` backup glob import.
 - **慢速模式新增可选子模式「一账号一会话」（`slow_mode.spread_sessions`，整合 PR #309，默认关闭）**：默认保持原有「单账号锁定排队等待」不变；开启后首选账号满载时将新会话分流至下一个空闲健康账号并保留会话亲和性，仅全部可用账号占满时才排队等待/报繁忙。
 - **Optional Slow Mode `spread_sessions` sub-mode (PR #309, default off)**: Preserves single-account-lock queueing by default; when enabled, overflows new sessions to free healthy peers while keeping session affinity and waiting only when all usable accounts are full.
-- **测试**：全套 **435 个套件（324 Python + 111 JS）** 与 Go 4/4 包全量测试全部通过。
+- **测试**：全套 **436 个套件（325 Python + 111 JS）** 与 Go 4/4 包全量测试全部通过。
 
 ### v2.9.7
 
